@@ -3,6 +3,7 @@ package com.example.util
 import com.example.domain.model.AssetClass
 import com.example.domain.model.AssetPreset
 import com.example.domain.model.ChartTimeframe
+import com.example.domain.model.ChartTimezoneMode
 import com.example.domain.model.SupportedCurrency
 import com.example.domain.model.UnitType
 import java.math.BigDecimal
@@ -43,6 +44,7 @@ object CurrencyFormatter {
     private val shortDateFmt = ThreadLocal.withInitial { java.text.SimpleDateFormat("MMM d", Locale.US) }
     private val monthYearFmt = ThreadLocal.withInitial { java.text.SimpleDateFormat("MMM yyyy", Locale.US) }
     private val timeFmt = ThreadLocal.withInitial { java.text.SimpleDateFormat("HH:mm", Locale.US) }
+    private val tzDateFormatCache = ThreadLocal.withInitial { HashMap<String, java.text.SimpleDateFormat>() }
 
     private val dateCache = object : LinkedHashMap<Long, String>(128, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, String>?): Boolean = size > 128
@@ -354,16 +356,79 @@ object CurrencyFormatter {
         return monthYearFmt.get()!!.format(java.util.Date(timestampSec * 1000L))
     }
 
-    fun formatChartAxisDate(timestampSec: Long, timeframe: ChartTimeframe): String = when (timeframe) {
-        ChartTimeframe.ONE_DAY -> formatTime(timestampSec)
-        ChartTimeframe.FIVE_YEARS, ChartTimeframe.ALL -> formatMonthYear(timestampSec)
-        ChartTimeframe.YEAR -> formatDate(timestampSec * 1000L)
-        else -> formatShortDate(timestampSec)
+    fun resolveChartTimeZone(
+        timezoneId: String?,
+        timezoneMode: ChartTimezoneMode
+    ): TimeZone {
+        if (timezoneMode != ChartTimezoneMode.MARKET_TIMEZONE || timezoneId.isNullOrBlank()) {
+            return TimeZone.getDefault()
+        }
+        val cleaned = timezoneId.trim()
+        val parsed = TimeZone.getTimeZone(cleaned)
+        return if (cleaned.equals("GMT", ignoreCase = true) ||
+            cleaned.equals("UTC", ignoreCase = true) ||
+            parsed.id != "GMT"
+        ) {
+            parsed
+        } else {
+            TimeZone.getDefault()
+        }
     }
 
-    fun formatChartScrubDate(timestampSec: Long, timeframe: ChartTimeframe): String = when (timeframe) {
-        ChartTimeframe.ONE_DAY, ChartTimeframe.FIVE_DAYS -> formatDateTime(timestampSec * 1000L)
-        else -> formatDate(timestampSec * 1000L)
+    private fun formatWithTimeZone(
+        pattern: String,
+        epochMillis: Long,
+        timeZone: TimeZone
+    ): String {
+        val key = "$pattern|${timeZone.id}"
+        val cache = tzDateFormatCache.get()!!
+        val fmt = cache.getOrPut(key) {
+            java.text.SimpleDateFormat(pattern, Locale.US).apply {
+                this.timeZone = timeZone
+            }
+        }
+        return fmt.format(java.util.Date(epochMillis))
+    }
+
+    fun formatChartAxisDate(
+        timestampSec: Long,
+        timeframe: ChartTimeframe,
+        timezoneId: String? = null,
+        timezoneMode: ChartTimezoneMode = ChartTimezoneMode.DEVICE_TIME
+    ): String {
+        val millis = timestampSec * 1000L
+        return when (timeframe) {
+            ChartTimeframe.ONE_DAY -> formatWithTimeZone(
+                pattern = "HH:mm z",
+                epochMillis = millis,
+                timeZone = resolveChartTimeZone(timezoneId, timezoneMode)
+            )
+            ChartTimeframe.FIVE_DAYS -> formatWithTimeZone(
+                pattern = "MMM d",
+                epochMillis = millis,
+                timeZone = resolveChartTimeZone(timezoneId, timezoneMode)
+            )
+            ChartTimeframe.FIVE_YEARS, ChartTimeframe.ALL -> formatMonthYear(timestampSec)
+            ChartTimeframe.YEAR -> formatDate(millis)
+            else -> formatShortDate(timestampSec)
+        }
+    }
+
+    fun formatChartScrubDate(
+        timestampSec: Long,
+        timeframe: ChartTimeframe,
+        timezoneId: String? = null,
+        timezoneMode: ChartTimezoneMode = ChartTimezoneMode.DEVICE_TIME
+    ): String {
+        val millis = timestampSec * 1000L
+        return when (timeframe) {
+            ChartTimeframe.ONE_DAY, ChartTimeframe.FIVE_DAYS -> formatWithTimeZone(
+                pattern = "MMM d, HH:mm z",
+                epochMillis = millis,
+                timeZone = resolveChartTimeZone(timezoneId, timezoneMode)
+            )
+            else -> formatDate(millis)
+        }
     }
 
     fun formatHeldDuration(buyDateMillis: Long, nowMillis: Long = System.currentTimeMillis()): String {

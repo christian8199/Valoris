@@ -68,11 +68,13 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.domain.model.AssetPreset
+import com.example.domain.model.MovementGraphMode
 import com.example.domain.model.PortfolioDashboardData
 import com.example.domain.model.PortfolioMovementData
 import com.example.domain.model.SupportedCurrency
 import com.example.domain.model.ValuedHolding
 import com.example.ui.components.AllocationDonutChart
+import com.example.ui.components.ExtendedHoursBadge
 import com.example.ui.components.HoldingLedgerCard
 import com.example.ui.components.SyncStatusBadge
 import com.example.ui.components.TrendAreaChart
@@ -109,11 +111,21 @@ fun OverviewScreen(
             .sortedByDescending { it.totalValueDisplay }
             .take(5)
     }
-    val previewTimelineValues = remember(movement.totalTimeline, dashboard.trendValuesDisplay) {
-        val raw = if (movement.totalTimeline.size >= 2) {
-            movement.totalTimeline.map { it.value }
+    val isOverviewReturnMode = dashboard.overviewGraphMode == MovementGraphMode.PROFIT_LOSS
+    val previewTimelineValues = remember(
+        isOverviewReturnMode,
+        movement.totalTimeline,
+        movement.pnlTimeline,
+        dashboard.trendValuesDisplay
+    ) {
+        val raw = if (isOverviewReturnMode) {
+            movement.pnlTimeline.map { it.totalReturnDisplay }
         } else {
-            dashboard.trendValuesDisplay
+            if (movement.totalTimeline.size >= 2) {
+                movement.totalTimeline.map { it.value }
+            } else {
+                dashboard.trendValuesDisplay
+            }
         }
         downsampleDoubles(raw, maxPoints = 56)
     }
@@ -363,7 +375,7 @@ fun OverviewScreen(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         Text(
-                                            text = "P&L",
+                                            text = if (dashboard.useTimeWeightedReturn) "P&L · TWR" else "P&L · Cost",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = wealthColors.onHeroCardMuted,
                                             maxLines = 1,
@@ -389,6 +401,13 @@ fun OverviewScreen(
                                         )
                                     }
                                 }
+                            }
+
+                            if (dashboard.showExtendedHoursPrice) {
+                                ExtendedHoursBadge(
+                                    text = "24h Market",
+                                    modifier = Modifier.align(Alignment.CenterVertically)
+                                )
                             }
                         }
                     }
@@ -524,7 +543,7 @@ fun OverviewScreen(
                 }
             }
 
-            // Total Asset Movement Preview Card
+            // Total Asset Movement or Return Preview Card
             if (previewTimelineValues.isNotEmpty() || movement.isLoading) {
                 Surface(
                     onClick = onViewMovement,
@@ -544,18 +563,54 @@ fun OverviewScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Total Asset Movement",
+                                    text = if (isOverviewReturnMode) "Return Graph" else "Total Asset Movement",
                                     style = MaterialTheme.typography.titleLarge,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 val periodLabel = remember(
+                                    isOverviewReturnMode,
                                     movement.totalTimeline.size,
+                                    movement.pnlTimeline.size,
                                     movement.timeframe,
+                                    movement.respectBuyDates,
                                     movement.periodChangePercent,
+                                    movement.latestTotalReturnDisplay,
+                                    movement.latestReturnPercent,
+                                    dashboard.displayCurrency.code,
+                                    dashboard.isBalanceHidden,
+                                    dashboard.totalUnrealizedGainDisplay,
+                                    dashboard.totalUnrealizedGainPercent,
                                     previewTimelineValues.size
                                 ) {
-                                    if (movement.totalTimeline.size >= 2) {
-                                        "${movement.timeframe.label} · ${CurrencyFormatter.formatPercent(movement.periodChangePercent)}"
+                                    if (isOverviewReturnMode) {
+                                        if (movement.pnlTimeline.size >= 2) {
+                                            val amountTxt = CurrencyFormatter.formatCompact(
+                                                amount = movement.latestTotalReturnDisplay,
+                                                currencyCode = dashboard.displayCurrency.code,
+                                                isHidden = dashboard.isBalanceHidden,
+                                                showSign = true
+                                            )
+                                            "${movement.timeframe.label} · $amountTxt (${CurrencyFormatter.formatPercent(movement.latestReturnPercent)})"
+                                        } else {
+                                            val gain = dashboard.totalUnrealizedGainDisplay
+                                            if (gain != null) {
+                                                val amountTxt = CurrencyFormatter.formatCompact(
+                                                    amount = gain,
+                                                    currencyCode = dashboard.displayCurrency.code,
+                                                    isHidden = dashboard.isBalanceHidden,
+                                                    showSign = true
+                                                )
+                                                "$amountTxt (${CurrencyFormatter.formatPercent(dashboard.totalUnrealizedGainPercent ?: 0.0)})"
+                                            } else {
+                                                "Unrealized + Realized P&L"
+                                            }
+                                        }
+                                    } else if (movement.totalTimeline.size >= 2) {
+                                        if (movement.respectBuyDates) {
+                                            "${movement.timeframe.label} · Trade history"
+                                        } else {
+                                            "${movement.timeframe.label} · ${CurrencyFormatter.formatPercent(movement.periodChangePercent)}"
+                                        }
                                     } else {
                                         "${previewTimelineValues.size} snapshots"
                                     }
@@ -582,7 +637,19 @@ fun OverviewScreen(
                         Spacer(modifier = Modifier.height(10.dp))
                         val first = previewTimelineValues.firstOrNull() ?: 0.0
                         val last = previewTimelineValues.lastOrNull() ?: 0.0
-                        val trendColor = if (last >= first) wealthColors.gain else wealthColors.loss
+                        val trendColor = when {
+                            isOverviewReturnMode -> {
+                                val metric = if (movement.pnlTimeline.size >= 2) {
+                                    movement.latestTotalReturnDisplay
+                                } else {
+                                    last
+                                }
+                                if (metric >= 0.0) wealthColors.gain else wealthColors.loss
+                            }
+                            movement.respectBuyDates -> MaterialTheme.colorScheme.primary
+                            last >= first -> wealthColors.gain
+                            else -> wealthColors.loss
+                        }
                         TrendAreaChart(
                             points = previewTimelineValues,
                             lineColor = trendColor,

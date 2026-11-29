@@ -71,6 +71,8 @@ enum class QuoteStatus {
 
 enum class MarketStatus(val label: String) {
     OPEN("Open"),
+    PRE_MARKET("Pre-Market"),
+    POST_MARKET("Post-Market"),
     CLOSED("Closed")
 }
 
@@ -96,13 +98,13 @@ enum class ChartTimeframe(val label: String, val range: String, val interval: St
     }
 }
 
-enum class WidgetDisplayMetric(val label: String, val widgetTitle: String) {
-    ASSET_VALUE("Total Asset Value", "TOTAL ASSET VALUE"),
-    TOTAL_RETURN("Total Return", "TOTAL RETURN");
+enum class ChartTimezoneMode(val label: String) {
+    DEVICE_TIME("Device Time"),
+    MARKET_TIMEZONE("Market Timezone");
 
     companion object {
-        fun fromName(name: String?): WidgetDisplayMetric =
-            entries.firstOrNull { it.name == name } ?: ASSET_VALUE
+        fun fromName(name: String?): ChartTimezoneMode =
+            entries.firstOrNull { it.name == name } ?: DEVICE_TIME
     }
 }
 
@@ -127,6 +129,8 @@ data class ValuedHolding(
     val holding: Holding,
     val unitQuoteNative: Double,
     val previousCloseNative: Double,
+    val regularCloseNative: Double = unitQuoteNative,
+    val extendedPriceNative: Double? = null,
     val dayChangePercent: Double,
     val totalValueNative: Double,
     val totalValueDisplay: Double,
@@ -139,6 +143,7 @@ data class ValuedHolding(
     val quoteStatus: QuoteStatus,
     val marketStatus: MarketStatus? = null,
     val isUsingExtendedHoursPrice: Boolean = false,
+    val show24hMarketBadge: Boolean = false,
     val quoteUpdatedAt: Long?,
     val sparklinePoints: List<Double>
 )
@@ -186,10 +191,11 @@ data class PortfolioDashboardData(
     val themeMode: ThemeMode,
     val useCompactNumbers: Boolean,
     val showPnlOnCards: Boolean,
+    val useTimeWeightedReturn: Boolean = true,
     val showExtendedHoursPrice: Boolean = false,
+    val overviewGraphMode: MovementGraphMode = MovementGraphMode.ASSET_VALUE,
     val defaultChartTimeframe: ChartTimeframe = ChartTimeframe.MONTH,
-    val widgetDisplayMetric: WidgetDisplayMetric = WidgetDisplayMetric.ASSET_VALUE,
-    val widgetChartTimeframe: ChartTimeframe = ChartTimeframe.MONTH,
+    val chartTimezoneMode: ChartTimezoneMode = ChartTimezoneMode.DEVICE_TIME,
     val appLockEnabled: Boolean = false,
     val biometricUnlockEnabled: Boolean = true,
     val totalValueDisplay: Double,
@@ -214,7 +220,12 @@ enum class TransactionType(val label: String) {
 
 enum class MovementGraphMode(val label: String) {
     ASSET_VALUE("Asset Value"),
-    PROFIT_LOSS("Profit & Loss")
+    PROFIT_LOSS("Profit & Loss");
+
+    companion object {
+        fun fromName(name: String?): MovementGraphMode =
+            entries.firstOrNull { it.name == name } ?: ASSET_VALUE
+    }
 }
 
 enum class HistoryFilterType(val label: String) {
@@ -286,14 +297,23 @@ data class AssetMovementSeries(
 )
 
 @Immutable
+data class ChartExtendedHoursOverlay(
+    val isOutsideRegularHours: List<Boolean> = emptyList(),
+    val regularCloseBaselineValue: Double? = null
+)
+
+@Immutable
 data class PortfolioMovementData(
     val timeframe: ChartTimeframe = ChartTimeframe.MONTH,
     val graphMode: MovementGraphMode = MovementGraphMode.ASSET_VALUE,
     val respectBuyDates: Boolean = true,
+    val useTimeWeightedReturn: Boolean = true,
     val hasAnyBuyDates: Boolean = false,
     val totalTimeline: List<HistoricalPoint> = emptyList(),
     val pnlTimeline: List<PnlTimelinePoint> = emptyList(),
     val assetSeries: List<AssetMovementSeries> = emptyList(),
+    val extendedHoursOverlay: ChartExtendedHoursOverlay? = null,
+    val marketTimezoneId: String? = null,
     val periodChangeDisplay: Double = 0.0,
     val periodChangePercent: Double = 0.0,
     val latestTotalReturnDisplay: Double = 0.0,

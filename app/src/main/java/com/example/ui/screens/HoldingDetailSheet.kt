@@ -52,6 +52,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.domain.model.AssetClass
 import com.example.domain.model.ChartTimeframe
+import com.example.domain.model.ChartTimezoneMode
 import com.example.domain.model.MarketStatus
 import com.example.domain.model.SupportedCurrency
 import com.example.domain.model.ValuedHolding
@@ -60,6 +61,7 @@ import com.example.ui.components.ExtendedHoursBadge
 import com.example.ui.components.InteractiveTotalMovementChart
 import com.example.ui.components.MarketStateBadge
 import com.example.ui.components.colorForAssetClass
+import com.example.ui.components.iconForExtendedSession
 import com.example.ui.theme.LocalWealthColors
 import com.example.ui.theme.NumericTextStyles
 import com.example.ui.viewmodel.HoldingDetailState
@@ -72,6 +74,8 @@ fun HoldingDetailSheet(
     detailState: HoldingDetailState,
     displayCurrency: SupportedCurrency,
     isBalanceHidden: Boolean,
+    useTimeWeightedReturn: Boolean = true,
+    chartTimezoneMode: ChartTimezoneMode = ChartTimezoneMode.DEVICE_TIME,
     onTimeframeSelect: (ChartTimeframe) -> Unit,
     onAddBuyClick: () -> Unit,
     onSellClick: () -> Unit,
@@ -125,7 +129,7 @@ fun HoldingDetailSheet(
                                 modifier = Modifier.align(Alignment.CenterVertically)
                             )
                         }
-                        if (item.isUsingExtendedHoursPrice) {
+                        if (item.show24hMarketBadge) {
                             ExtendedHoursBadge(
                                 modifier = Modifier.align(Alignment.CenterVertically)
                             )
@@ -183,6 +187,67 @@ fun HoldingDetailSheet(
                             style = NumericTextStyles.subAmount,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                    val showDualSessionPrices = item.holding.assetClass != AssetClass.CASH &&
+                        item.extendedPriceNative != null &&
+                        (item.marketStatus == MarketStatus.PRE_MARKET ||
+                            item.marketStatus == MarketStatus.POST_MARKET ||
+                            item.marketStatus == MarketStatus.CLOSED)
+                    if (showDualSessionPrices) {
+                        val closePriceText = CurrencyFormatter.formatAmount(
+                            item.regularCloseNative,
+                            item.holding.nativeCurrency,
+                            isHidden = false
+                        )
+                        val extPrice = item.extendedPriceNative!!
+                        val extPriceText = CurrencyFormatter.formatAmount(
+                            extPrice,
+                            item.holding.nativeCurrency,
+                            isHidden = false
+                        )
+                        val extDeltaPct = if (item.regularCloseNative > 0.0) {
+                            ((extPrice - item.regularCloseNative) / item.regularCloseNative) * 100.0
+                        } else 0.0
+                        val extColor = if (extDeltaPct >= 0.0) wealthColors.gain else wealthColors.loss
+                        val sessionLabel = when (item.marketStatus) {
+                            MarketStatus.PRE_MARKET -> "Pre-Market"
+                            MarketStatus.POST_MARKET -> "Post-Market"
+                            MarketStatus.CLOSED -> "After-Hours"
+                            else -> "Extended"
+                        }
+
+                        HorizontalDivider(
+                            modifier = Modifier.padding(vertical = 4.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant
+                        )
+                        Text(
+                            text = "CLOSED MARKET PRICE",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = closePriceText,
+                            style = NumericTextStyles.heroAmount.copy(
+                                fontSize = MaterialTheme.typography.headlineSmall.fontSize
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = iconForExtendedSession(item.marketStatus!!),
+                                contentDescription = sessionLabel,
+                                tint = extColor,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "$sessionLabel: $extPriceText (${CurrencyFormatter.formatPercent(extDeltaPct)})",
+                                style = NumericTextStyles.cardAmount,
+                                color = extColor
+                            )
+                        }
                     }
                 }
             }
@@ -251,12 +316,16 @@ fun HoldingDetailSheet(
                                 val subtitleText = when {
                                     rangeStartPt != null && rangeEndPt != null && rangeStartPt.timestampSec > 0L && rangeEndPt.timestampSec > 0L -> {
                                         val fromDate = CurrencyFormatter.formatChartScrubDate(
-                                            rangeStartPt.timestampSec,
-                                            detailState.timeframe
+                                            timestampSec = rangeStartPt.timestampSec,
+                                            timeframe = detailState.timeframe,
+                                            timezoneId = detailState.exchangeTimezoneName,
+                                            timezoneMode = chartTimezoneMode
                                         )
                                         val toDate = CurrencyFormatter.formatChartScrubDate(
-                                            rangeEndPt.timestampSec,
-                                            detailState.timeframe
+                                            timestampSec = rangeEndPt.timestampSec,
+                                            timeframe = detailState.timeframe,
+                                            timezoneId = detailState.exchangeTimezoneName,
+                                            timezoneMode = chartTimezoneMode
                                         )
                                         val deltaText = CurrencyFormatter.formatAmount(
                                             amount = rangeDeltaNative,
@@ -274,7 +343,14 @@ fun HoldingDetailSheet(
                                         "Selected range · $deltaText (${CurrencyFormatter.formatPercent(periodChangePct)})"
                                     }
                                     activePoint != null && activePoint.timestampSec > 0L ->
-                                        "${CurrencyFormatter.formatChartScrubDate(activePoint.timestampSec, detailState.timeframe)} · ${CurrencyFormatter.formatPercent(periodChangePct)}"
+                                        "${
+                                            CurrencyFormatter.formatChartScrubDate(
+                                                timestampSec = activePoint.timestampSec,
+                                                timeframe = detailState.timeframe,
+                                                timezoneId = detailState.exchangeTimezoneName,
+                                                timezoneMode = chartTimezoneMode
+                                            )
+                                        } · ${CurrencyFormatter.formatPercent(periodChangePct)}"
                                     activePoint != null ->
                                         "Selected point · ${CurrencyFormatter.formatPercent(periodChangePct)}"
                                     pts.size >= 2 && first > 0.0 ->
@@ -340,6 +416,7 @@ fun HoldingDetailSheet(
                             lineColor = chartColor,
                             scrubIndex = scrubIndex,
                             onScrubIndexChange = { scrubIndex = it },
+                            extendedHoursOverlay = detailState.extendedHoursOverlay,
                             rangeSelection = rangeSelection,
                             onRangeSelectionChange = { rangeSelection = it },
                             modifier = Modifier
@@ -356,21 +433,38 @@ fun HoldingDetailSheet(
                             ) {
                                 Text(
                                     text = CurrencyFormatter.formatChartAxisDate(
-                                        pts.first().timestampSec,
-                                        detailState.timeframe
+                                        timestampSec = pts.first().timestampSec,
+                                        timeframe = detailState.timeframe,
+                                        timezoneId = detailState.exchangeTimezoneName,
+                                        timezoneMode = chartTimezoneMode
                                     ),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Text(
                                     text = CurrencyFormatter.formatChartAxisDate(
-                                        pts.last().timestampSec,
-                                        detailState.timeframe
+                                        timestampSec = pts.last().timestampSec,
+                                        timeframe = detailState.timeframe,
+                                        timezoneId = detailState.exchangeTimezoneName,
+                                        timezoneMode = chartTimezoneMode
                                     ),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                        }
+                        if (detailState.extendedHoursOverlay != null) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            val closeNote = if (detailState.extendedHoursOverlay.regularCloseBaselineValue != null) {
+                                "Shaded grey: outside regular hours · Dashed line: regular close"
+                            } else {
+                                "Shaded grey: outside regular market hours"
+                            }
+                            Text(
+                                text = closeNote,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }
@@ -427,7 +521,7 @@ fun HoldingDetailSheet(
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         DetailMetricRow(
-                            label = "Unrealized P&L",
+                            label = "Unrealized P&L (${if (useTimeWeightedReturn) "TWR" else "Cost"})",
                             value = "${
                                 CurrencyFormatter.formatAmount(
                                     gain,
@@ -458,15 +552,16 @@ fun HoldingDetailSheet(
                         DetailMetricRow(
                             label = "Market State",
                             value = market.label,
-                            valueColor = if (market == MarketStatus.OPEN) {
-                                wealthColors.gain
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
+                            valueColor = when (market) {
+                                MarketStatus.OPEN -> wealthColors.gain
+                                MarketStatus.PRE_MARKET -> wealthColors.goldAccent
+                                MarketStatus.POST_MARKET -> MaterialTheme.colorScheme.secondary
+                                MarketStatus.CLOSED -> MaterialTheme.colorScheme.onSurfaceVariant
                             }
                         )
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    val extSuffix = if (item.isUsingExtendedHoursPrice) " · 24h Ext" else ""
+                    val extSuffix = if (item.show24hMarketBadge) " · 24h Market" else ""
                     DetailMetricRow(
                         label = "Quote Source",
                         value = "${item.quoteStatus.name}$extSuffix · ${CurrencyFormatter.formatRelativeTime(item.quoteUpdatedAt)}"

@@ -20,7 +20,9 @@ import androidx.compose.material.icons.automirrored.filled.TrendingDown
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Diamond
+import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.PieChart
+import androidx.compose.material.icons.filled.WbTwilight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -36,6 +38,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.domain.model.AssetClass
 import com.example.domain.model.MarketStatus
 import com.example.domain.model.QuoteStatus
@@ -200,13 +203,81 @@ fun HoldingLedgerCard(
 
                 Spacer(modifier = Modifier.height(4.dp))
 
-                Text(
-                    text = qtyLine,
-                    style = NumericTextStyles.subAmount,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                val showDualSessionPrices = !isCash &&
+                    item.extendedPriceNative != null &&
+                    (item.marketStatus == MarketStatus.PRE_MARKET ||
+                        item.marketStatus == MarketStatus.POST_MARKET ||
+                        item.marketStatus == MarketStatus.CLOSED)
+                if (showDualSessionPrices) {
+                    val regularCloseText = CurrencyFormatter.formatAmount(
+                        amount = item.regularCloseNative,
+                        currencyCode = holding.nativeCurrency,
+                        isHidden = false
+                    )
+                    val extPrice = item.extendedPriceNative!!
+                    val extPriceText = CurrencyFormatter.formatAmount(
+                        amount = extPrice,
+                        currencyCode = holding.nativeCurrency,
+                        isHidden = false
+                    )
+                    val extDeltaPct = if (item.regularCloseNative > 0.0) {
+                        ((extPrice - item.regularCloseNative) / item.regularCloseNative) * 100.0
+                    } else 0.0
+                    val extColor = if (extDeltaPct >= 0.0) wealthColors.gain else wealthColors.loss
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Text(
+                            text = "$regularCloseText/${holding.unitType.shortLabel}",
+                            style = NumericTextStyles.cardAmount.copy(
+                                fontSize = 16.sp,
+                                lineHeight = 22.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "· ${CurrencyFormatter.formatQuantity(holding.quantity, holding.unitType)}",
+                            style = NumericTextStyles.subAmount,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(2.dp))
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = iconForExtendedSession(item.marketStatus!!),
+                            contentDescription = item.marketStatus.label,
+                            tint = extColor,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = "$extPriceText (${CurrencyFormatter.formatPercent(extDeltaPct)})",
+                            style = NumericTextStyles.subAmount,
+                            color = extColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                } else {
+                    Text(
+                        text = qtyLine,
+                        style = NumericTextStyles.subAmount,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
 
                 item.marketStatus?.let { market ->
                     Spacer(modifier = Modifier.height(5.dp))
@@ -215,7 +286,7 @@ fun HoldingLedgerCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         MarketStateBadge(marketStatus = market)
-                        if (item.isUsingExtendedHoursPrice) {
+                        if (item.show24hMarketBadge) {
                             ExtendedHoursBadge()
                         }
                     }
@@ -308,14 +379,34 @@ fun MarketStateBadge(
     modifier: Modifier = Modifier
 ) {
     val wealthColors = LocalWealthColors.current
-    val isOpen = marketStatus == MarketStatus.OPEN
-    val dotColor = if (isOpen) wealthColors.gain else MaterialTheme.colorScheme.onSurfaceVariant
-    val containerColor = if (isOpen) {
-        wealthColors.gainContainer
-    } else {
-        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)
+    val (dotColor, containerColor, textColor) = when (marketStatus) {
+        MarketStatus.OPEN -> Triple(
+            wealthColors.gain,
+            wealthColors.gainContainer,
+            wealthColors.gain
+        )
+        MarketStatus.PRE_MARKET -> Triple(
+            wealthColors.goldAccent,
+            wealthColors.goldAccent.copy(alpha = 0.16f),
+            wealthColors.goldAccent
+        )
+        MarketStatus.POST_MARKET -> Triple(
+            MaterialTheme.colorScheme.secondary,
+            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.78f),
+            MaterialTheme.colorScheme.onSecondaryContainer
+        )
+        MarketStatus.CLOSED -> Triple(
+            MaterialTheme.colorScheme.onSurfaceVariant,
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f),
+            MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
-    val textColor = if (isOpen) wealthColors.gain else MaterialTheme.colorScheme.onSurfaceVariant
+    val labelText = when (marketStatus) {
+        MarketStatus.PRE_MARKET -> "Pre-Market"
+        MarketStatus.POST_MARKET -> "Post-Market"
+        MarketStatus.OPEN -> "Market Open"
+        MarketStatus.CLOSED -> "Market Closed"
+    }
 
     Row(
         modifier = modifier
@@ -330,7 +421,7 @@ fun MarketStateBadge(
                 .background(dotColor, CircleShape)
         )
         Text(
-            text = "Market ${marketStatus.label}",
+            text = labelText,
             style = MaterialTheme.typography.labelSmall,
             color = textColor,
             maxLines = 1,
@@ -340,10 +431,13 @@ fun MarketStateBadge(
 }
 
 @Composable
-fun ExtendedHoursBadge(modifier: Modifier = Modifier) {
+fun ExtendedHoursBadge(
+    modifier: Modifier = Modifier,
+    text: String = "24h"
+) {
     val wealthColors = LocalWealthColors.current
     Text(
-        text = "24h Ext",
+        text = text,
         style = MaterialTheme.typography.labelSmall,
         color = wealthColors.goldAccent,
         maxLines = 1,
@@ -352,6 +446,12 @@ fun ExtendedHoursBadge(modifier: Modifier = Modifier) {
             .background(wealthColors.goldAccent.copy(alpha = 0.16f), BadgeShape6)
             .padding(horizontal = 6.dp, vertical = 2.dp)
     )
+}
+
+fun iconForExtendedSession(marketStatus: MarketStatus): ImageVector = when (marketStatus) {
+    MarketStatus.PRE_MARKET -> Icons.Filled.WbTwilight
+    MarketStatus.POST_MARKET, MarketStatus.CLOSED -> Icons.Filled.NightsStay
+    MarketStatus.OPEN -> Icons.AutoMirrored.Filled.ShowChart
 }
 
 @Composable

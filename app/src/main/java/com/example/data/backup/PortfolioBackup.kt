@@ -6,6 +6,8 @@ import com.example.data.local.TransactionEntity
 import com.example.data.local.UserPreferences
 import com.example.domain.model.AssetClass
 import com.example.domain.model.ChartTimeframe
+import com.example.domain.model.ChartTimezoneMode
+import com.example.domain.model.MovementGraphMode
 import com.example.domain.model.RefreshInterval
 import com.example.domain.model.SupportedCurrency
 import com.example.domain.model.ThemeMode
@@ -178,8 +180,11 @@ data class BackupPreferences(
     val themeMode: String = ThemeMode.SYSTEM.name,
     val useCompactNumbers: Boolean = false,
     val showPnlOnCards: Boolean = true,
+    val useTimeWeightedReturn: Boolean = true,
     val showExtendedHoursPrice: Boolean = false,
-    val defaultChartTimeframe: String = ChartTimeframe.MONTH.name
+    val overviewGraphMode: String = MovementGraphMode.ASSET_VALUE.name,
+    val defaultChartTimeframe: String = ChartTimeframe.MONTH.name,
+    val chartTimezoneMode: String = ChartTimezoneMode.DEVICE_TIME.name
 ) {
     companion object {
         fun fromUserPreferences(prefs: UserPreferences): BackupPreferences = BackupPreferences(
@@ -189,8 +194,11 @@ data class BackupPreferences(
             themeMode = prefs.themeMode.name,
             useCompactNumbers = prefs.useCompactNumbers,
             showPnlOnCards = prefs.showPnlOnCards,
+            useTimeWeightedReturn = prefs.useTimeWeightedReturn,
             showExtendedHoursPrice = prefs.showExtendedHoursPrice,
-            defaultChartTimeframe = prefs.defaultChartTimeframe.name
+            overviewGraphMode = prefs.overviewGraphMode.name,
+            defaultChartTimeframe = prefs.defaultChartTimeframe.name,
+            chartTimezoneMode = prefs.chartTimezoneMode.name
         )
     }
 }

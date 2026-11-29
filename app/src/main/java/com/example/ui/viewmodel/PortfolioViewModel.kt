@@ -8,10 +8,11 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.backup.BackupPreview
 import com.example.data.local.AppLockConfig
 import com.example.data.repository.PortfolioRepository
-import com.example.widget.ValorisWidgetUpdater
 import com.example.domain.model.AssetClass
 import com.example.domain.model.AssetPreset
+import com.example.domain.model.ChartExtendedHoursOverlay
 import com.example.domain.model.ChartTimeframe
+import com.example.domain.model.ChartTimezoneMode
 import com.example.domain.model.HistoricalPoint
 import com.example.domain.model.HistoryFilterType
 import com.example.domain.model.Holding
@@ -25,7 +26,6 @@ import com.example.domain.model.SortOption
 import com.example.domain.model.SupportedCurrency
 import com.example.domain.model.ThemeMode
 import com.example.domain.model.ValuedHolding
-import com.example.domain.model.WidgetDisplayMetric
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -68,6 +68,8 @@ data class HoldingDetailState(
     val holdingId: Long,
     val timeframe: ChartTimeframe = ChartTimeframe.MONTH,
     val chartPoints: List<HistoricalPoint> = emptyList(),
+    val extendedHoursOverlay: ChartExtendedHoursOverlay? = null,
+    val exchangeTimezoneName: String? = null,
     val isLoadingChart: Boolean = false
 )
 
@@ -221,6 +223,7 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
         val txSignature: List<TxReloadSig>,
         val hasData: Boolean,
         val includeExtendedHours: Boolean,
+        val useTimeWeightedReturn: Boolean,
         val defaultTimeframe: ChartTimeframe
     )
 
@@ -252,6 +255,7 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
                     },
                     hasData = dash.valuedHoldings.isNotEmpty() || txs.isNotEmpty(),
                     includeExtendedHours = dash.showExtendedHoursPrice,
+                    useTimeWeightedReturn = dash.useTimeWeightedReturn,
                     defaultTimeframe = dash.defaultChartTimeframe
                 )
             }
@@ -271,13 +275,15 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
                             graphMode = current.graphMode,
                             respectBuyDates = current.respectBuyDates,
                             displayCurrency = key.currency,
-                            includeExtendedHours = key.includeExtendedHours
+                            includeExtendedHours = key.includeExtendedHours,
+                            useTimeWeightedReturn = key.useTimeWeightedReturn
                         )
                     } else {
                         _movementState.value = PortfolioMovementData(
                             timeframe = targetTimeframe,
                             graphMode = current.graphMode,
                             respectBuyDates = current.respectBuyDates,
+                            useTimeWeightedReturn = key.useTimeWeightedReturn,
                             hasAnyBuyDates = false,
                             isLoading = false
                         )
@@ -297,7 +303,8 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
             graphMode = current.graphMode,
             respectBuyDates = current.respectBuyDates,
             displayCurrency = dash?.displayCurrency ?: SupportedCurrency.IDR,
-            includeExtendedHours = dash?.showExtendedHoursPrice ?: false
+            includeExtendedHours = dash?.showExtendedHoursPrice ?: false,
+            useTimeWeightedReturn = dash?.useTimeWeightedReturn ?: true
         )
     }
 
@@ -313,7 +320,8 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
             graphMode = current.graphMode,
             respectBuyDates = !current.respectBuyDates,
             displayCurrency = dash?.displayCurrency ?: SupportedCurrency.IDR,
-            includeExtendedHours = dash?.showExtendedHoursPrice ?: false
+            includeExtendedHours = dash?.showExtendedHoursPrice ?: false,
+            useTimeWeightedReturn = dash?.useTimeWeightedReturn ?: true
         )
     }
 
@@ -326,6 +334,7 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
             respectBuyDates = current.respectBuyDates,
             displayCurrency = dash?.displayCurrency ?: SupportedCurrency.IDR,
             includeExtendedHours = dash?.showExtendedHoursPrice ?: false,
+            useTimeWeightedReturn = dash?.useTimeWeightedReturn ?: true,
             forceRefresh = true
         )
     }
@@ -336,6 +345,7 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
         respectBuyDates: Boolean,
         displayCurrency: SupportedCurrency,
         includeExtendedHours: Boolean,
+        useTimeWeightedReturn: Boolean,
         forceRefresh: Boolean = false
     ) {
         movementJob?.cancel()
@@ -344,6 +354,7 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
                 timeframe = timeframe,
                 graphMode = graphMode,
                 respectBuyDates = respectBuyDates,
+                useTimeWeightedReturn = useTimeWeightedReturn,
                 isLoading = true,
                 errorMessage = null
             )
@@ -353,6 +364,7 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
                 respectBuyDates = respectBuyDates,
                 displayCurrency = displayCurrency,
                 includeExtendedHours = includeExtendedHours,
+                useTimeWeightedReturn = useTimeWeightedReturn,
                 forceRefresh = forceRefresh
             )
             _movementState.value = data
@@ -394,7 +406,6 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
             }
             try {
                 val result = repository.refreshAllMarketData()
-                syncWidgets()
                 if (!silent) {
                     val msg = result.errorMessage ?: "Live rates & quotes updated"
                     _snackbarEvents.emit(msg)
@@ -428,21 +439,18 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
     fun setDisplayCurrency(currency: SupportedCurrency) {
         viewModelScope.launch {
             repository.setDisplayCurrency(currency)
-            syncWidgets()
         }
     }
 
     fun toggleBalanceHidden() {
         viewModelScope.launch {
             repository.toggleBalanceHidden()
-            syncWidgets(bumpDataRevision = false)
         }
     }
 
     fun setBalanceHidden(hidden: Boolean) {
         viewModelScope.launch {
             repository.setBalanceHidden(hidden)
-            syncWidgets(bumpDataRevision = false)
         }
     }
 
@@ -461,7 +469,6 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
     fun setUseCompactNumbers(compact: Boolean) {
         viewModelScope.launch {
             repository.setUseCompactNumbers(compact)
-            syncWidgets(bumpDataRevision = false)
         }
     }
 
@@ -471,10 +478,21 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun setUseTimeWeightedReturn(useTwr: Boolean) {
+        viewModelScope.launch {
+            repository.setUseTimeWeightedReturn(useTwr)
+        }
+    }
+
     fun setShowExtendedHoursPrice(show: Boolean) {
         viewModelScope.launch {
             repository.setShowExtendedHoursPrice(show)
-            syncWidgets()
+        }
+    }
+
+    fun setOverviewGraphMode(mode: MovementGraphMode) {
+        viewModelScope.launch {
+            repository.setOverviewGraphMode(mode)
         }
     }
 
@@ -485,39 +503,10 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun setWidgetDisplayMetric(metric: WidgetDisplayMetric) {
+    fun setChartTimezoneMode(mode: ChartTimezoneMode) {
         viewModelScope.launch {
-            repository.setWidgetDisplayMetric(metric)
-            syncWidgets()
-            ValorisWidgetUpdater.refreshGeneratedPreviewIfNeeded(getApplication())
+            repository.setChartTimezoneMode(mode)
         }
-    }
-
-    fun setWidgetChartTimeframe(timeframe: ChartTimeframe) {
-        viewModelScope.launch {
-            repository.setWidgetChartTimeframe(timeframe)
-            syncWidgets()
-            ValorisWidgetUpdater.refreshGeneratedPreviewIfNeeded(getApplication())
-        }
-    }
-
-    fun requestPinPortfolioWidget() {
-        viewModelScope.launch {
-            val app = getApplication<Application>()
-            val prompted = ValorisWidgetUpdater.requestPinWidget(app)
-            if (prompted) {
-                _snackbarEvents.emit("Launcher prompt sent — place Valoris Portfolio on your Home Screen")
-            } else {
-                _snackbarEvents.emit("Long-press your Home Screen → Widgets → Valoris Portfolio")
-            }
-        }
-    }
-
-    private suspend fun syncWidgets(bumpDataRevision: Boolean = true) {
-        ValorisWidgetUpdater.updateAllWidgets(
-            context = getApplication(),
-            bumpDataRevision = bumpDataRevision
-        )
     }
 
     fun unlockWithBiometric() {
@@ -713,7 +702,6 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
                 _pendingRestorePreview.value = null
                 _detailState.value = null
                 hasUserOverriddenMovementTimeframe = false
-                syncWidgets()
                 _snackbarEvents.emit(
                     "Restored ${result.holdingsCount} assets & ${result.transactionsCount} history entries"
                 )
@@ -743,7 +731,6 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             try {
                 repository.saveHolding(holding)
-                syncWidgets()
                 _snackbarEvents.emit("Saved ${holding.symbol.uppercase()}")
             } catch (e: CancellationException) {
                 throw e
@@ -768,7 +755,6 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
                     buyPricePerUnit = buyPricePerUnit,
                     buyDateMillis = buyDateMillis
                 )
-                syncWidgets()
                 _snackbarEvents.emit("Added new buy to $symbol")
             } catch (e: CancellationException) {
                 throw e
@@ -799,7 +785,6 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
                     detailChartJob?.cancel()
                     _detailState.value = null
                 }
-                syncWidgets()
 
                 val qtyText = com.example.util.CurrencyFormatter.formatQuantity(result.soldQuantity, result.unitType)
                 val realizedSuffix = result.realizedGainNative?.let { gain ->
@@ -833,7 +818,6 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             try {
                 repository.deleteTransaction(transactionId)
-                syncWidgets()
                 _snackbarEvents.emit("Deleted $symbol transaction and updated holding")
             } catch (e: CancellationException) {
                 throw e
@@ -857,7 +841,6 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
                         accountLabel = if (preset.assetClass == AssetClass.CASH) "Primary Account" else "Portfolio"
                     )
                 )
-                syncWidgets()
                 _snackbarEvents.emit("Added ${preset.name}")
             } catch (e: CancellationException) {
                 throw e
@@ -875,7 +858,6 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
                     detailChartJob?.cancel()
                     _detailState.value = null
                 }
-                syncWidgets()
                 _snackbarEvents.emit("Removed $label")
             } catch (e: CancellationException) {
                 throw e
@@ -894,6 +876,7 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
             holdingId = item.holding.id,
             timeframe = defaultTimeframe,
             chartPoints = item.sparklinePoints.map { HistoricalPoint(0L, it) },
+            extendedHoursOverlay = null,
             isLoadingChart = isMarketAsset
         )
         if (isMarketAsset) {
@@ -909,7 +892,11 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun selectDetailTimeframe(item: ValuedHolding, timeframe: ChartTimeframe) {
         val current = _detailState.value ?: return
-        _detailState.value = current.copy(timeframe = timeframe, isLoadingChart = true)
+        _detailState.value = current.copy(
+            timeframe = timeframe,
+            extendedHoursOverlay = null,
+            isLoadingChart = true
+        )
         loadDetailChart(
             holdingId = current.holdingId,
             symbol = item.holding.symbol,
@@ -935,13 +922,20 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
         detailChartJob = viewModelScope.launch {
             val includeExtended = (uiState.value as? PortfolioContentState.Ready)
                 ?.dashboard?.showExtendedHoursPrice ?: false
-            val rawPoints = repository.fetchSymbolHistoryWithTimestamps(
+            val historyWithMeta = repository.fetchSymbolHistoryWithMeta(
                 symbol = symbol,
                 timeframe = timeframe,
                 includeExtendedHours = includeExtended
             )
-            val scaledPoints = if (assetClass == AssetClass.COMMODITY && unitType == com.example.domain.model.UnitType.GRAMS) {
-                rawPoints.map { pt ->
+            val isGramsCommodity = assetClass == AssetClass.COMMODITY &&
+                unitType == com.example.domain.model.UnitType.GRAMS
+            val scaleFactor = if (isGramsCommodity) {
+                1.0 / com.example.util.CurrencyFormatter.GRAMS_PER_TROY_OZ
+            } else {
+                1.0
+            }
+            val scaledPoints = if (isGramsCommodity) {
+                historyWithMeta.points.map { pt ->
                     pt.copy(
                         value = com.example.util.CurrencyFormatter.unitQuotePerEnteredUnit(
                             assetClass = assetClass,
@@ -951,11 +945,28 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 }
             } else {
-                rawPoints
+                historyWithMeta.points
+            }
+            val overlay = if (
+                includeExtended &&
+                (timeframe == ChartTimeframe.ONE_DAY || timeframe == ChartTimeframe.FIVE_DAYS)
+            ) {
+                PortfolioRepository.computeChartExtendedHoursOverlay(
+                    history = historyWithMeta,
+                    points = scaledPoints,
+                    scaleFactor = scaleFactor
+                )
+            } else {
+                null
             }
             _detailState.value = _detailState.value?.let { state ->
                 if (state.holdingId == holdingId && state.timeframe == timeframe) {
-                    state.copy(chartPoints = scaledPoints, isLoadingChart = false)
+                    state.copy(
+                        chartPoints = scaledPoints,
+                        extendedHoursOverlay = overlay,
+                        exchangeTimezoneName = historyWithMeta.exchangeTimezoneName,
+                        isLoadingChart = false
+                    )
                 } else state
             }
         }

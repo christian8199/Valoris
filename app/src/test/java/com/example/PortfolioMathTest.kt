@@ -132,36 +132,67 @@ class PortfolioMathTest {
     }
 
     @Test
-    fun resolve_market_status_open_and_closed() {
+    fun resolve_market_status_uses_yahoo_state_for_non_commodities() {
         val MarketOpen = com.example.domain.model.MarketStatus.OPEN
+        val MarketPre = com.example.domain.model.MarketStatus.PRE_MARKET
+        val MarketPost = com.example.domain.model.MarketStatus.POST_MARKET
         val MarketClosed = com.example.domain.model.MarketStatus.CLOSED
 
+        // Non-commodities trust Yahoo's authoritative state token regardless of client clock
         assertEquals(
             MarketOpen,
             com.example.data.repository.PortfolioRepository.resolveMarketStatus(
                 encodedMarketState = "REGULAR|1000|2000",
-                nowSec = 1500L
+                nowSec = 1500L,
+                symbol = "AAPL"
             )
         )
         assertEquals(
-            MarketClosed,
+            MarketOpen,
             com.example.data.repository.PortfolioRepository.resolveMarketStatus(
                 encodedMarketState = "REGULAR|1000|2000",
-                nowSec = 2500L
+                nowSec = 2500L,
+                symbol = "AAPL"
             )
         )
         assertEquals(
-            MarketClosed,
+            MarketPre,
+            com.example.data.repository.PortfolioRepository.resolveMarketStatus(
+                encodedMarketState = "PRE|1000|2000",
+                nowSec = 900L,
+                symbol = "AAPL"
+            )
+        )
+        assertEquals(
+            MarketPre,
+            com.example.data.repository.PortfolioRepository.resolveMarketStatus(
+                encodedMarketState = "PREPRE",
+                nowSec = 900L,
+                symbol = "NVDA"
+            )
+        )
+        assertEquals(
+            MarketPost,
             com.example.data.repository.PortfolioRepository.resolveMarketStatus(
                 encodedMarketState = "POST|1000|2000",
-                nowSec = 2500L
+                nowSec = 2500L,
+                symbol = "AAPL"
+            )
+        )
+        assertEquals(
+            MarketPost,
+            com.example.data.repository.PortfolioRepository.resolveMarketStatus(
+                encodedMarketState = "POSTPOST",
+                nowSec = 2500L,
+                symbol = "NVDA"
             )
         )
         assertEquals(
             MarketClosed,
             com.example.data.repository.PortfolioRepository.resolveMarketStatus(
                 encodedMarketState = "CLOSED|1000|2000",
-                nowSec = 1500L
+                nowSec = 1500L,
+                symbol = "AAPL"
             )
         )
         assertEquals(
@@ -176,6 +207,21 @@ class PortfolioMathTest {
             com.example.data.repository.PortfolioRepository.resolveMarketStatus(
                 encodedMarketState = "CLOSED",
                 nowSec = 1500L
+            )
+        )
+        // Unknown token falls back to session window
+        assertEquals(
+            MarketOpen,
+            com.example.data.repository.PortfolioRepository.resolveMarketStatus(
+                encodedMarketState = "UNKNOWN|1000|2000",
+                nowSec = 1500L
+            )
+        )
+        assertEquals(
+            MarketClosed,
+            com.example.data.repository.PortfolioRepository.resolveMarketStatus(
+                encodedMarketState = "UNKNOWN|1000|2000",
+                nowSec = 2500L
             )
         )
     }
@@ -352,7 +398,7 @@ class PortfolioMathTest {
             )
         )
 
-        val res = com.example.data.repository.PortfolioRepository.computeDualMovementTimelines(
+        val resCost = com.example.data.repository.PortfolioRepository.computeDualMovementTimelines(
             buckets = buckets,
             bucketSeconds = daySec,
             nowMillis = (b4 + daySec) * 1000L,
@@ -363,15 +409,16 @@ class PortfolioMathTest {
             effectiveCurrencyBySymbol = mapOf("AAPL" to "USD"),
             fxRates = sampleRates,
             displayCurrency = com.example.domain.model.SupportedCurrency.USD,
-            respectBuyDates = true
+            respectBuyDates = true,
+            useTimeWeightedReturn = false
         )
 
         // Asset Values: b0=0, b1=10*110=1100, b2=20*130=2600, b3=10*140+1500cash=2900, b4=1500cash
-        assertEquals(0.0, res.totalTimeline[0].value, 0.01)
-        assertEquals(1100.0, res.totalTimeline[1].value, 0.01)
-        assertEquals(2600.0, res.totalTimeline[2].value, 0.01)
-        assertEquals(2900.0, res.totalTimeline[3].value, 0.01)
-        assertEquals(1500.0, res.totalTimeline[4].value, 0.01)
+        assertEquals(0.0, resCost.totalTimeline[0].value, 0.01)
+        assertEquals(1100.0, resCost.totalTimeline[1].value, 0.01)
+        assertEquals(2600.0, resCost.totalTimeline[2].value, 0.01)
+        assertEquals(2900.0, resCost.totalTimeline[3].value, 0.01)
+        assertEquals(1500.0, resCost.totalTimeline[4].value, 0.01)
 
         // Total Profit & Loss (Unrealized + Realized):
         // b0: 0
@@ -379,16 +426,35 @@ class PortfolioMathTest {
         // b2: unreal=400, real=0 -> 400
         // b3: unreal=(1400-1100)=300, real=400 -> 700
         // b4: unreal=0, real=900 -> 900
-        assertEquals(0.0, res.pnlTimeline[0].totalReturnDisplay, 0.01)
-        assertEquals(100.0, res.pnlTimeline[1].totalReturnDisplay, 0.01)
-        assertEquals(400.0, res.pnlTimeline[2].totalReturnDisplay, 0.01)
-        assertEquals(300.0, res.pnlTimeline[3].unrealizedDisplay, 0.01)
-        assertEquals(400.0, res.pnlTimeline[3].realizedDisplay, 0.01)
-        assertEquals(700.0, res.pnlTimeline[3].totalReturnDisplay, 0.01)
-        assertEquals(0.0, res.pnlTimeline[4].unrealizedDisplay, 0.01)
-        assertEquals(900.0, res.pnlTimeline[4].realizedDisplay, 0.01)
-        assertEquals(900.0, res.pnlTimeline[4].totalReturnDisplay, 0.01)
-        assertEquals((900.0 / 2200.0) * 100.0, res.latestReturnPercent, 0.01)
+        assertEquals(0.0, resCost.pnlTimeline[0].totalReturnDisplay, 0.01)
+        assertEquals(100.0, resCost.pnlTimeline[1].totalReturnDisplay, 0.01)
+        assertEquals(400.0, resCost.pnlTimeline[2].totalReturnDisplay, 0.01)
+        assertEquals(300.0, resCost.pnlTimeline[3].unrealizedDisplay, 0.01)
+        assertEquals(400.0, resCost.pnlTimeline[3].realizedDisplay, 0.01)
+        assertEquals(700.0, resCost.pnlTimeline[3].totalReturnDisplay, 0.01)
+        assertEquals(0.0, resCost.pnlTimeline[4].unrealizedDisplay, 0.01)
+        assertEquals(900.0, resCost.pnlTimeline[4].realizedDisplay, 0.01)
+        assertEquals(900.0, resCost.pnlTimeline[4].totalReturnDisplay, 0.01)
+        assertEquals((900.0 / 2200.0) * 100.0, resCost.latestReturnPercent, 0.01)
+
+        // Default TWR mode preserves dollar P&L amounts while computing TWR %
+        val resTwr = com.example.data.repository.PortfolioRepository.computeDualMovementTimelines(
+            buckets = buckets,
+            bucketSeconds = daySec,
+            nowMillis = (b4 + daySec) * 1000L,
+            transactions = txs,
+            currentHoldings = emptyList(),
+            historicalPricesBySymbol = history,
+            cachedQuotePriceBySymbol = mapOf("AAPL" to 160.0),
+            effectiveCurrencyBySymbol = mapOf("AAPL" to "USD"),
+            fxRates = sampleRates,
+            displayCurrency = com.example.domain.model.SupportedCurrency.USD,
+            respectBuyDates = true,
+            useTimeWeightedReturn = true
+        )
+        assertEquals(900.0, resTwr.latestTotalReturnDisplay, 0.01)
+        val expectedTwr = ((1100.0 / 1000.0) * (2000.0 / 1700.0) * (2900.0 / 2600.0) * (3100.0 / 2900.0) - 1.0) * 100.0
+        assertEquals(expectedTwr, resTwr.latestReturnPercent, 0.05)
     }
 
     @Test
@@ -635,6 +701,7 @@ class PortfolioMathTest {
                 useCompactNumbers = true,
                 showPnlOnCards = true,
                 showExtendedHoursPrice = true,
+                overviewGraphMode = "PROFIT_LOSS",
                 defaultChartTimeframe = "YEAR"
             )
         )
@@ -650,6 +717,7 @@ class PortfolioMathTest {
         assertEquals(42L, decoded.transactions.first().holdingId)
         assertEquals(1, decoded.snapshots.size)
         assertEquals("DARK", decoded.preferences?.themeMode)
+        assertEquals("PROFIT_LOSS", decoded.preferences?.overviewGraphMode)
         assertEquals("YEAR", decoded.preferences?.defaultChartTimeframe)
 
         // Reject invalid payloads cleanly
@@ -804,122 +872,259 @@ class PortfolioMathTest {
     }
 
     @Test
-    fun widget_snapshot_supports_asset_value_total_return_range_and_privacy() {
-        val now = 1_700_000_000_000L
-        val holding = com.example.domain.model.ValuedHolding(
-            holding = com.example.domain.model.Holding(
-                id = 1L,
-                symbol = "VOO",
-                name = "Vanguard S&P 500 ETF",
-                assetClass = com.example.domain.model.AssetClass.ETF,
-                quantity = 40.0,
-                unitType = UnitType.SHARES,
-                nativeCurrency = "USD",
-                updatedAt = now
-            ),
-            unitQuoteNative = 400.0,
-            previousCloseNative = 395.0,
-            dayChangePercent = 1.27,
-            totalValueNative = 16_000.0,
-            totalValueDisplay = 16_000.0,
-            totalValueUsd = 16_000.0,
-            dayChangeDisplay = 200.0,
-            unrealizedGainDisplay = 1_800.0,
-            unrealizedGainPercent = 12.68,
-            portfolioWeightPercent = 100.0,
-            fxRateToDisplay = 1.0,
-            quoteStatus = com.example.domain.model.QuoteStatus.LIVE,
-            quoteUpdatedAt = now,
-            sparklinePoints = emptyList()
+    fun calculate_holding_twr_percent_ignores_cashflow_timing_bias() {
+        val now = 1_795_000_000_000L
+        val holding = com.example.domain.model.Holding(
+            id = 1L,
+            symbol = "AAPL",
+            name = "Apple Inc.",
+            assetClass = com.example.domain.model.AssetClass.STOCK,
+            quantity = 1010.0,
+            unitType = UnitType.SHARES,
+            averageCostPerUnit = 119.80,
+            nativeCurrency = "USD",
+            updatedAt = now
         )
-        val baseDashboard = com.example.domain.model.PortfolioDashboardData(
+        val buy1 = com.example.data.local.TransactionEntity(
+            id = 1L,
+            holdingId = 1L,
+            symbol = "AAPL",
+            assetName = "Apple Inc.",
+            assetClass = "STOCK",
+            type = "BUY",
+            quantity = 10.0,
+            unitType = "SHARES",
+            unitPriceNative = 100.0,
+            totalAmountNative = 1000.0,
+            nativeCurrency = "USD",
+            timestampMillis = 1_000L
+        )
+        val buy2 = com.example.data.local.TransactionEntity(
+            id = 2L,
+            holdingId = 1L,
+            symbol = "AAPL",
+            assetName = "Apple Inc.",
+            assetClass = "STOCK",
+            type = "BUY",
+            quantity = 1000.0,
+            unitType = "SHARES",
+            unitPriceNative = 120.0,
+            totalAmountNative = 120_000.0,
+            nativeCurrency = "USD",
+            timestampMillis = 2_000L
+        )
+        // Sub-period 1: 100 -> 120 (+20%), Sub-period 2: 120 -> 132 (+10%) => TWR = (1.2 * 1.1 - 1) = +32%
+        val twr = com.example.data.repository.PortfolioRepository.calculateHoldingTwrPercent(
+            holding = holding,
+            holdingTransactions = listOf(buy1, buy2),
+            currentUnitQuoteNative = 132.0,
+            fallbackSimplePercent = 10.18
+        )
+        assertEquals(32.0, twr!!, 0.01)
+    }
+
+    @Test
+    fun evaluate_valued_holding_exposes_closed_and_extended_prices_with_24h_badge() {
+        val now = 1_795_000_000_000L
+        val stock = com.example.domain.model.Holding(
+            id = 1L,
+            symbol = "NVDA",
+            name = "NVIDIA Corp.",
+            assetClass = com.example.domain.model.AssetClass.STOCK,
+            quantity = 10.0,
+            unitType = UnitType.SHARES,
+            averageCostPerUnit = 100.0,
+            nativeCurrency = "USD",
+            updatedAt = now
+        )
+
+        val preQuote = com.example.data.local.CachedQuoteEntity(
+            symbol = "NVDA",
+            priceNative = 140.0,
+            previousCloseNative = 138.0,
+            extendedPriceNative = 145.6,
+            currency = "USD",
+            dayChangePercent = 1.45,
+            marketState = "PRE",
+            displayName = "NVIDIA Corp.",
+            sparklineCsv = "",
+            fetchedAt = now
+        )
+        val valuedPre = com.example.data.repository.PortfolioRepository.evaluateValuedHolding(
+            holding = stock,
+            cachedQuote = preQuote,
+            latestFxAt = now,
             displayCurrency = com.example.domain.model.SupportedCurrency.USD,
-            isBalanceHidden = false,
-            refreshInterval = com.example.domain.model.RefreshInterval.FIVE_MINUTES,
-            themeMode = com.example.domain.model.ThemeMode.SYSTEM,
-            useCompactNumbers = true,
-            showPnlOnCards = true,
-            widgetDisplayMetric = com.example.domain.model.WidgetDisplayMetric.ASSET_VALUE,
-            widgetChartTimeframe = com.example.domain.model.ChartTimeframe.YEAR,
-            totalValueDisplay = 16_000.0,
-            dayChangeDisplay = 200.0,
-            dayChangePercent = 1.27,
-            totalUnrealizedGainDisplay = 1_800.0,
-            totalUnrealizedGainPercent = 12.68,
-            valuedHoldings = listOf(holding),
-            allocationSlices = emptyList(),
-            fxRatesList = emptyList(),
-            usdToDisplayRate = 1.0,
-            trendValuesDisplay = listOf(14_000.0, 15_200.0, 16_000.0),
-            lastSyncEpoch = now - 120_000L,
-            fxSourceLabel = "Open ExchangeRate-API",
-            hasStaleQuotes = false
-        )
-        val movement = com.example.domain.model.PortfolioMovementData(
-            timeframe = com.example.domain.model.ChartTimeframe.YEAR,
-            totalTimeline = listOf(
-                com.example.domain.model.HistoricalPoint(1000L, 12_000.0),
-                com.example.domain.model.HistoricalPoint(2000L, 14_500.0),
-                com.example.domain.model.HistoricalPoint(3000L, 16_000.0)
-            ),
-            pnlTimeline = listOf(
-                com.example.domain.model.PnlTimelinePoint(1000L, -200.0, -200.0, 0.0),
-                com.example.domain.model.PnlTimelinePoint(2000L, 900.0, 900.0, 0.0),
-                com.example.domain.model.PnlTimelinePoint(3000L, 2_150.0, 1_800.0, 350.0)
-            ),
-            periodChangeDisplay = 4_000.0,
-            periodChangePercent = 33.33,
-            latestTotalReturnDisplay = 2_150.0,
-            latestReturnPercent = 15.52,
-            isLoading = false
-        )
-
-        // 1. ASSET_VALUE mode with 1Y timeline
-        val assetValueSnap = com.example.widget.buildWidgetSnapshot(
-            dashboard = baseDashboard,
-            movement = movement,
+            showExtendedHoursPrice = true,
+            ratesPerUsd = sampleRates,
             nowMillis = now
         )
-        assertEquals(false, assetValueSnap.isEmpty)
-        assertEquals("TOTAL ASSET VALUE", assetValueSnap.eyebrowLabel)
-        assertEquals("1Y", assetValueSnap.rangeLabel)
-        assertEquals("$16.0K", assetValueSnap.formattedPrimaryValue)
-        assertEquals("+$4,000.00 (+33.33%) · 1Y", assetValueSnap.formattedSecondaryDelta)
-        assertEquals(listOf(12_000.0, 14_500.0, 16_000.0), assetValueSnap.chartPoints)
-        assertTrue(assetValueSnap.isPositive)
+        assertEquals(com.example.domain.model.MarketStatus.PRE_MARKET, valuedPre.marketStatus)
+        assertEquals(140.0, valuedPre.regularCloseNative, 0.001)
+        assertEquals(145.6, valuedPre.extendedPriceNative!!, 0.001)
+        assertEquals(145.6, valuedPre.unitQuoteNative, 0.001)
+        assertTrue(valuedPre.isUsingExtendedHoursPrice)
+        assertTrue(valuedPre.show24hMarketBadge)
 
-        // 2. TOTAL_RETURN mode with negative & positive PnL chart
-        val totalReturnSnap = com.example.widget.buildWidgetSnapshot(
-            dashboard = baseDashboard.copy(
-                widgetDisplayMetric = com.example.domain.model.WidgetDisplayMetric.TOTAL_RETURN,
-                widgetChartTimeframe = com.example.domain.model.ChartTimeframe.MONTH
-            ),
-            movement = movement.copy(timeframe = com.example.domain.model.ChartTimeframe.MONTH),
+        val valuedRegular = com.example.data.repository.PortfolioRepository.evaluateValuedHolding(
+            holding = stock,
+            cachedQuote = preQuote.copy(marketState = "REGULAR"),
+            latestFxAt = now,
+            displayCurrency = com.example.domain.model.SupportedCurrency.USD,
+            showExtendedHoursPrice = true,
+            ratesPerUsd = sampleRates,
             nowMillis = now
         )
-        assertEquals("TOTAL RETURN", totalReturnSnap.eyebrowLabel)
-        assertEquals("1M", totalReturnSnap.rangeLabel)
-        assertEquals("+$2,150.00", totalReturnSnap.formattedPrimaryValue)
-        assertEquals("+15.52% overall · 1M", totalReturnSnap.formattedSecondaryDelta)
-        assertEquals(listOf(-200.0, 900.0, 2_150.0), totalReturnSnap.chartPoints)
-        assertTrue(totalReturnSnap.isPositive)
+        assertEquals(com.example.domain.model.MarketStatus.OPEN, valuedRegular.marketStatus)
+        assertEquals(140.0, valuedRegular.unitQuoteNative, 0.001)
+        assertEquals(false, valuedRegular.isUsingExtendedHoursPrice)
+        assertTrue(valuedRegular.show24hMarketBadge)
+    }
 
-        // 3. Privacy Mode masks figures while preserving range badge
-        val hiddenSnap = com.example.widget.buildWidgetSnapshot(
-            dashboard = baseDashboard.copy(isBalanceHidden = true),
-            movement = movement,
-            nowMillis = now
-        )
-        assertTrue(hiddenSnap.isBalanceHidden)
-        assertEquals("••••••", hiddenSnap.formattedPrimaryValue)
-        assertTrue(hiddenSnap.formattedSecondaryDelta.startsWith("Hidden"))
+    @Test
+    fun compute_chart_extended_hours_overlay_marks_outside_hours_and_baseline() {
+        val nyTz = java.util.TimeZone.getTimeZone("America/New_York")
+        fun nyEpochSec(year: Int, monthZeroBased: Int, day: Int, hour: Int, minute: Int): Long {
+            val cal = java.util.Calendar.getInstance(nyTz)
+            cal.clear()
+            cal.set(year, monthZeroBased, day, hour, minute, 0)
+            return cal.timeInMillis / 1000L
+        }
 
-        // 4. Empty state
-        val emptySnap = com.example.widget.buildWidgetSnapshot(
-            dashboard = baseDashboard.copy(valuedHoldings = emptyList(), totalValueDisplay = 0.0),
-            movement = null,
-            nowMillis = now
+        // Wednesday Nov 18, 2026: Regular 09:30 - 16:00 ET
+        val regStart = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 18, 9, 30)
+        val regEnd = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 18, 16, 0)
+
+        val prePt = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 18, 8, 0)
+        val openPt = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 18, 11, 30)
+        val postPt = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 18, 18, 15)
+
+        val pts = listOf(
+            com.example.domain.model.HistoricalPoint(prePt, 141.0),
+            com.example.domain.model.HistoricalPoint(openPt, 143.0),
+            com.example.domain.model.HistoricalPoint(postPt, 146.0)
         )
-        assertTrue(emptySnap.isEmpty)
+        val history = com.example.data.repository.SymbolHistoryWithMeta(
+            points = pts,
+            regularStartSec = regStart,
+            regularEndSec = regEnd,
+            exchangeTimezoneName = "America/New_York",
+            regularCloseBaselineNative = 144.0
+        )
+
+        val overlay = com.example.data.repository.PortfolioRepository.computeChartExtendedHoursOverlay(
+            history = history,
+            points = pts,
+            scaleFactor = 1.0
+        )
+        assertEquals(listOf(true, false, true), overlay?.isOutsideRegularHours)
+        assertEquals(144.0, overlay?.regularCloseBaselineValue!!, 0.001)
+    }
+
+    @Test
+    fun closed_market_extracts_latest_post_market_candle_at_or_after_regular_end() {
+        val extWhenClosed = com.example.data.repository.PortfolioRepository.extractExtendedHoursPrice(
+            marketState = "CLOSED",
+            regularMarketPrice = 180.0,
+            regularMarketTimeSec = 1601L,
+            regularStartSec = 1000L,
+            regularEndSec = 1600L,
+            preMarketPrice = null,
+            postMarketPrice = null,
+            timestamps = listOf(1500L, 1600L),
+            closes = listOf(179.5, 181.25)
+        )
+        assertEquals(181.25, extWhenClosed!!, 0.0001)
+    }
+
+    @Test
+    fun per_day_trading_periods_handles_early_close_nov_27_and_post_boundary() {
+        val nyTz = java.util.TimeZone.getTimeZone("America/New_York")
+        fun nyEpochSec(year: Int, monthZeroBased: Int, day: Int, hour: Int, minute: Int): Long {
+            val cal = java.util.Calendar.getInstance(nyTz)
+            cal.clear()
+            cal.set(year, monthZeroBased, day, hour, minute, 0)
+            return cal.timeInMillis / 1000L
+        }
+
+        val wedWindow = com.example.data.repository.TradingSessionWindow(
+            startSec = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 25, 9, 30),
+            endSec = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 25, 16, 0)
+        )
+        val friEarlyCloseWindow = com.example.data.repository.TradingSessionWindow(
+            startSec = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 27, 9, 30),
+            endSec = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 27, 13, 0)
+        )
+
+        val wedAfternoon = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 25, 15, 0)
+        val thuHoliday = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 26, 11, 0)
+        val friPre = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 27, 9, 15)
+        val friOpen = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 27, 9, 30)
+        val friLastRegular = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 27, 12, 45)
+        val friOnePmCloseBar = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 27, 13, 0)
+        val friTwoPmPost = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 27, 14, 0)
+
+        val pts = listOf(
+            com.example.domain.model.HistoricalPoint(wedAfternoon, 540.0),
+            com.example.domain.model.HistoricalPoint(thuHoliday, 540.5),
+            com.example.domain.model.HistoricalPoint(friPre, 541.0),
+            com.example.domain.model.HistoricalPoint(friOpen, 542.0),
+            com.example.domain.model.HistoricalPoint(friLastRegular, 543.0),
+            com.example.domain.model.HistoricalPoint(friOnePmCloseBar, 543.5),
+            com.example.domain.model.HistoricalPoint(friTwoPmPost, 544.0)
+        )
+        val history = com.example.data.repository.SymbolHistoryWithMeta(
+            points = pts,
+            regularStartSec = friEarlyCloseWindow.startSec,
+            regularEndSec = friEarlyCloseWindow.endSec,
+            regularWindows = listOf(wedWindow, friEarlyCloseWindow),
+            exchangeTimezoneName = "America/New_York",
+            regularCloseBaselineNative = 543.0
+        )
+
+        val overlay = com.example.data.repository.PortfolioRepository.computeChartExtendedHoursOverlay(
+            history = history,
+            points = pts
+        )
+        assertEquals(
+            listOf(false, true, true, false, false, true, true),
+            overlay?.isOutsideRegularHours
+        )
+    }
+
+    @Test
+    fun chart_timezone_mode_formats_market_timezone() {
+        val nyTz = java.util.TimeZone.getTimeZone("America/New_York")
+        val cal = java.util.Calendar.getInstance(nyTz).apply {
+            clear()
+            set(2026, java.util.Calendar.NOVEMBER, 27, 13, 0, 0)
+        }
+        val tsSec = cal.timeInMillis / 1000L
+
+        assertEquals(
+            "America/New_York",
+            CurrencyFormatter.resolveChartTimeZone(
+                "America/New_York",
+                com.example.domain.model.ChartTimezoneMode.MARKET_TIMEZONE
+            ).id
+        )
+        assertEquals(
+            "13:00 EST",
+            CurrencyFormatter.formatChartAxisDate(
+                timestampSec = tsSec,
+                timeframe = com.example.domain.model.ChartTimeframe.ONE_DAY,
+                timezoneId = "America/New_York",
+                timezoneMode = com.example.domain.model.ChartTimezoneMode.MARKET_TIMEZONE
+            )
+        )
+        assertEquals(
+            "Nov 27, 13:00 EST",
+            CurrencyFormatter.formatChartScrubDate(
+                timestampSec = tsSec,
+                timeframe = com.example.domain.model.ChartTimeframe.FIVE_DAYS,
+                timezoneId = "America/New_York",
+                timezoneMode = com.example.domain.model.ChartTimezoneMode.MARKET_TIMEZONE
+            )
+        )
     }
 }

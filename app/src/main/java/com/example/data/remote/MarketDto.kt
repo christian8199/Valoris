@@ -35,7 +35,13 @@ data class YahooChartMeta(
     val chartPreviousClose: Double?,
     val previousClose: Double?,
     val marketState: String?,
-    val currentTradingPeriod: YahooTradingPeriods? = null
+    val exchangeTimezoneName: String? = null,
+    val currentTradingPeriod: YahooTradingPeriods? = null,
+    val tradingPeriods: YahooRegularTradingPeriodHistory? = null
+)
+
+data class YahooRegularTradingPeriodHistory(
+    val regularWindows: List<YahooTradingPeriodWindow> = emptyList()
 )
 
 @JsonClass(generateAdapter = true)

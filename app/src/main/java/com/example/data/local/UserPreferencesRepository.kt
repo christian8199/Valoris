@@ -9,10 +9,11 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.model.ChartTimeframe
+import com.example.domain.model.ChartTimezoneMode
+import com.example.domain.model.MovementGraphMode
 import com.example.domain.model.RefreshInterval
 import com.example.domain.model.SupportedCurrency
 import com.example.domain.model.ThemeMode
-import com.example.domain.model.WidgetDisplayMetric
 import com.example.util.AppLockSecurity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -27,10 +28,11 @@ data class UserPreferences(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val useCompactNumbers: Boolean = false,
     val showPnlOnCards: Boolean = true,
+    val useTimeWeightedReturn: Boolean = true,
     val showExtendedHoursPrice: Boolean = false,
+    val overviewGraphMode: MovementGraphMode = MovementGraphMode.ASSET_VALUE,
     val defaultChartTimeframe: ChartTimeframe = ChartTimeframe.MONTH,
-    val widgetDisplayMetric: WidgetDisplayMetric = WidgetDisplayMetric.ASSET_VALUE,
-    val widgetChartTimeframe: ChartTimeframe = ChartTimeframe.MONTH,
+    val chartTimezoneMode: ChartTimezoneMode = ChartTimezoneMode.DEVICE_TIME,
     val appLockEnabled: Boolean = false,
     val biometricUnlockEnabled: Boolean = true,
     val appLockPinHash: String = "",
@@ -53,10 +55,11 @@ class UserPreferencesRepository(context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val USE_COMPACT_NUMBERS = booleanPreferencesKey("use_compact_numbers")
         val SHOW_PNL_ON_CARDS = booleanPreferencesKey("show_pnl_on_cards")
+        val USE_TIME_WEIGHTED_RETURN = booleanPreferencesKey("use_time_weighted_return")
         val SHOW_EXTENDED_HOURS_PRICE = booleanPreferencesKey("show_extended_hours_price")
+        val OVERVIEW_GRAPH_MODE = stringPreferencesKey("overview_graph_mode")
         val DEFAULT_CHART_TIMEFRAME = stringPreferencesKey("default_chart_timeframe")
-        val WIDGET_DISPLAY_METRIC = stringPreferencesKey("widget_display_metric")
-        val WIDGET_CHART_TIMEFRAME = stringPreferencesKey("widget_chart_timeframe")
+        val CHART_TIMEZONE_MODE = stringPreferencesKey("chart_timezone_mode")
         val APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
         val BIOMETRIC_UNLOCK_ENABLED = booleanPreferencesKey("biometric_unlock_enabled")
         val APP_LOCK_PIN_HASH = stringPreferencesKey("app_lock_pin_hash")
@@ -79,10 +82,11 @@ class UserPreferencesRepository(context: Context) {
             themeMode = ThemeMode.fromName(prefs[Keys.THEME_MODE]),
             useCompactNumbers = prefs[Keys.USE_COMPACT_NUMBERS] ?: false,
             showPnlOnCards = prefs[Keys.SHOW_PNL_ON_CARDS] ?: true,
+            useTimeWeightedReturn = prefs[Keys.USE_TIME_WEIGHTED_RETURN] ?: true,
             showExtendedHoursPrice = prefs[Keys.SHOW_EXTENDED_HOURS_PRICE] ?: false,
+            overviewGraphMode = MovementGraphMode.fromName(prefs[Keys.OVERVIEW_GRAPH_MODE]),
             defaultChartTimeframe = ChartTimeframe.fromName(prefs[Keys.DEFAULT_CHART_TIMEFRAME]),
-            widgetDisplayMetric = WidgetDisplayMetric.fromName(prefs[Keys.WIDGET_DISPLAY_METRIC]),
-            widgetChartTimeframe = ChartTimeframe.fromName(prefs[Keys.WIDGET_CHART_TIMEFRAME]),
+            chartTimezoneMode = ChartTimezoneMode.fromName(prefs[Keys.CHART_TIMEZONE_MODE]),
             appLockEnabled = lockRequested && pinHash.isNotBlank() && pinSalt.isNotBlank(),
             biometricUnlockEnabled = prefs[Keys.BIOMETRIC_UNLOCK_ENABLED] ?: true,
             appLockPinHash = pinHash,
@@ -141,9 +145,21 @@ class UserPreferencesRepository(context: Context) {
         }
     }
 
+    suspend fun setUseTimeWeightedReturn(useTwr: Boolean) {
+        appContext.dataStore.edit { prefs ->
+            prefs[Keys.USE_TIME_WEIGHTED_RETURN] = useTwr
+        }
+    }
+
     suspend fun setShowExtendedHoursPrice(show: Boolean) {
         appContext.dataStore.edit { prefs ->
             prefs[Keys.SHOW_EXTENDED_HOURS_PRICE] = show
+        }
+    }
+
+    suspend fun setOverviewGraphMode(mode: MovementGraphMode) {
+        appContext.dataStore.edit { prefs ->
+            prefs[Keys.OVERVIEW_GRAPH_MODE] = mode.name
         }
     }
 
@@ -153,15 +169,9 @@ class UserPreferencesRepository(context: Context) {
         }
     }
 
-    suspend fun setWidgetDisplayMetric(metric: WidgetDisplayMetric) {
+    suspend fun setChartTimezoneMode(mode: ChartTimezoneMode) {
         appContext.dataStore.edit { prefs ->
-            prefs[Keys.WIDGET_DISPLAY_METRIC] = metric.name
-        }
-    }
-
-    suspend fun setWidgetChartTimeframe(timeframe: ChartTimeframe) {
-        appContext.dataStore.edit { prefs ->
-            prefs[Keys.WIDGET_CHART_TIMEFRAME] = timeframe.name
+            prefs[Keys.CHART_TIMEZONE_MODE] = mode.name
         }
     }
 
@@ -229,8 +239,11 @@ class UserPreferencesRepository(context: Context) {
         themeMode: ThemeMode,
         useCompactNumbers: Boolean,
         showPnlOnCards: Boolean,
+        useTimeWeightedReturn: Boolean,
         showExtendedHoursPrice: Boolean,
-        defaultChartTimeframe: ChartTimeframe
+        overviewGraphMode: MovementGraphMode = MovementGraphMode.ASSET_VALUE,
+        defaultChartTimeframe: ChartTimeframe,
+        chartTimezoneMode: ChartTimezoneMode = ChartTimezoneMode.DEVICE_TIME
     ) {
         appContext.dataStore.edit { prefs ->
             prefs[Keys.DISPLAY_CURRENCY] = displayCurrency.code
@@ -239,8 +252,11 @@ class UserPreferencesRepository(context: Context) {
             prefs[Keys.THEME_MODE] = themeMode.name
             prefs[Keys.USE_COMPACT_NUMBERS] = useCompactNumbers
             prefs[Keys.SHOW_PNL_ON_CARDS] = showPnlOnCards
+            prefs[Keys.USE_TIME_WEIGHTED_RETURN] = useTimeWeightedReturn
             prefs[Keys.SHOW_EXTENDED_HOURS_PRICE] = showExtendedHoursPrice
+            prefs[Keys.OVERVIEW_GRAPH_MODE] = overviewGraphMode.name
             prefs[Keys.DEFAULT_CHART_TIMEFRAME] = defaultChartTimeframe.name
+            prefs[Keys.CHART_TIMEZONE_MODE] = chartTimezoneMode.name
             prefs[Keys.INITIAL_HISTORY_SEEDED] = true
         }
     }

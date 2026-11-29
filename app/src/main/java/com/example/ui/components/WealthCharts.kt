@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import com.example.domain.model.AllocationSlice
 import com.example.domain.model.AssetClass
 import com.example.domain.model.AssetMovementSeries
+import com.example.domain.model.ChartExtendedHoursOverlay
 import com.example.domain.model.HistoricalPoint
 import com.example.ui.theme.LocalWealthColors
 import com.example.ui.theme.NumericTextStyles
@@ -256,15 +257,18 @@ fun InteractiveTotalMovementChart(
     onScrubIndexChange: (Int?) -> Unit,
     modifier: Modifier = Modifier,
     showZeroBaseline: Boolean = false,
+    extendedHoursOverlay: ChartExtendedHoursOverlay? = null,
     rangeSelection: IntRange? = null,
     onRangeSelectionChange: ((IntRange?) -> Unit)? = null
 ) {
     val wealthColors = LocalWealthColors.current
     val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
     val zeroLineColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+    val outsideHoursBandColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.13f)
+    val regularCloseLineColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
     val crosshairColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
 
-    val (minVal, maxVal, rangeVal) = remember(points, showZeroBaseline) {
+    val (minVal, maxVal, rangeVal) = remember(points, showZeroBaseline, extendedHoursOverlay) {
         if (points.size < 2) {
             Triple(0.0, 0.0, 1.0)
         } else {
@@ -274,6 +278,11 @@ fun InteractiveTotalMovementChart(
                 val v = points[i].value
                 if (v < min) min = v
                 if (v > max) max = v
+            }
+            val baseline = extendedHoursOverlay?.regularCloseBaselineValue
+            if (baseline != null && baseline.isFinite()) {
+                if (baseline < min) min = baseline
+                if (baseline > max) max = baseline
             }
             val range = (max - min).takeIf { it > 1e-9 } ?: (abs(max).coerceAtLeast(1.0) * 0.05)
             Triple(min, max, range)
@@ -287,7 +296,7 @@ fun InteractiveTotalMovementChart(
             onRangeSelectionChange = onRangeSelectionChange
         )
     ) {
-        // Cached curve layer (re-calculated only when points/color/size change)
+        // Cached curve layer (re-calculated only when points/color/overlay/size change)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -318,8 +327,14 @@ fun InteractiveTotalMovementChart(
                         val zeroNorm = ((0.0 - minVal) / rangeVal).toFloat().coerceIn(0f, 1f)
                         padTop + usableHeight * (1f - zeroNorm)
                     } else null
+                    val regularCloseVal = extendedHoursOverlay?.regularCloseBaselineValue
+                    val regularCloseY = if (regularCloseVal != null && minVal <= regularCloseVal && maxVal >= regularCloseVal) {
+                        val baseNorm = ((regularCloseVal - minVal) / rangeVal).toFloat().coerceIn(0f, 1f)
+                        padTop + usableHeight * (1f - baseNorm)
+                    } else null
                     val zeroDash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
                     val zeroStroke = 1.dp.toPx()
+                    val regularCloseStroke = 1.25.dp.toPx()
 
                     val n = points.size
                     val denom = (n - 1).toFloat()
@@ -329,6 +344,29 @@ fun InteractiveTotalMovementChart(
                         xs[i] = (i.toFloat() / denom) * size.width
                         val normY = ((points[i].value - minVal) / rangeVal).toFloat().coerceIn(0f, 1f)
                         ys[i] = padTop + usableHeight * (1f - normY)
+                    }
+
+                    val outsideFlags = extendedHoursOverlay?.isOutsideRegularHours.orEmpty()
+                    val canvasWidth = size.width
+                    val outsideBands = buildList<Pair<Float, Float>> {
+                        if (outsideFlags.size == n) {
+                            var runStart = -1
+                            for (i in 0 until n) {
+                                if (outsideFlags[i]) {
+                                    if (runStart < 0) runStart = i
+                                } else if (runStart >= 0) {
+                                    val runEnd = i - 1
+                                    val leftX = if (runStart == 0) 0f else (runStart.toFloat() / denom) * canvasWidth
+                                    val rightX = (((runEnd + 1).toFloat()) / denom) * canvasWidth
+                                    add(leftX to rightX.coerceAtMost(canvasWidth))
+                                    runStart = -1
+                                }
+                            }
+                            if (runStart >= 0) {
+                                val leftX = if (runStart == 0) 0f else (runStart.toFloat() / denom) * canvasWidth
+                                add(leftX to canvasWidth)
+                            }
+                        }
                     }
 
                     val linePath = buildSmoothPath(xs, ys, n)
@@ -354,6 +392,14 @@ fun InteractiveTotalMovementChart(
                     )
 
                     onDrawBehind {
+                        for (i in outsideBands.indices) {
+                            val (leftX, rightX) = outsideBands[i]
+                            drawRect(
+                                color = outsideHoursBandColor,
+                                topLeft = Offset(leftX, 0f),
+                                size = Size((rightX - leftX).coerceAtLeast(1f), size.height)
+                            )
+                        }
                         drawLine(color = gridColor, start = Offset(0f, gridY1), end = Offset(size.width, gridY1), strokeWidth = gridStroke)
                         drawLine(color = gridColor, start = Offset(0f, gridY2), end = Offset(size.width, gridY2), strokeWidth = gridStroke)
                         drawLine(color = gridColor, start = Offset(0f, gridY3), end = Offset(size.width, gridY3), strokeWidth = gridStroke)
@@ -363,6 +409,15 @@ fun InteractiveTotalMovementChart(
                                 start = Offset(0f, zeroY),
                                 end = Offset(size.width, zeroY),
                                 strokeWidth = zeroStroke,
+                                pathEffect = zeroDash
+                            )
+                        }
+                        if (regularCloseY != null) {
+                            drawLine(
+                                color = regularCloseLineColor,
+                                start = Offset(0f, regularCloseY),
+                                end = Offset(size.width, regularCloseY),
+                                strokeWidth = regularCloseStroke,
                                 pathEffect = zeroDash
                             )
                         }

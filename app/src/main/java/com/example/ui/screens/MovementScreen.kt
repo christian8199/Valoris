@@ -309,7 +309,11 @@ fun MovementScreen(
                             movement.periodChangePercent
                         }
                         val isPositive = shownDeltaPercent >= 0.0 && shownDeltaDisplay >= 0.0
-                        val lineColor = if (isPositive) wealthColors.gain else wealthColors.loss
+                        val lineColor = when {
+                            movement.respectBuyDates -> MaterialTheme.colorScheme.primary
+                            isPositive -> wealthColors.gain
+                            else -> wealthColors.loss
+                        }
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -342,12 +346,16 @@ fun MovementScreen(
                                 )
                                 if (rangeStartPt != null && rangeEndPt != null) {
                                     val fromLabel = CurrencyFormatter.formatChartScrubDate(
-                                        rangeStartPt.timestampSec,
-                                        movement.timeframe
+                                        timestampSec = rangeStartPt.timestampSec,
+                                        timeframe = movement.timeframe,
+                                        timezoneId = movement.marketTimezoneId,
+                                        timezoneMode = dashboard.chartTimezoneMode
                                     )
                                     val toLabel = CurrencyFormatter.formatChartScrubDate(
-                                        rangeEndPt.timestampSec,
-                                        movement.timeframe
+                                        timestampSec = rangeEndPt.timestampSec,
+                                        timeframe = movement.timeframe,
+                                        timezoneId = movement.marketTimezoneId,
+                                        timezoneMode = dashboard.chartTimezoneMode
                                     )
                                     val fromAmount = CurrencyFormatter.formatCompact(
                                         rangeStartPt.value,
@@ -361,7 +369,12 @@ fun MovementScreen(
                                     )
                                 } else {
                                     activePoint?.let { pt ->
-                                        val scrubLabel = CurrencyFormatter.formatChartScrubDate(pt.timestampSec, movement.timeframe)
+                                        val scrubLabel = CurrencyFormatter.formatChartScrubDate(
+                                            timestampSec = pt.timestampSec,
+                                            timeframe = movement.timeframe,
+                                            timezoneId = movement.marketTimezoneId,
+                                            timezoneMode = dashboard.chartTimezoneMode
+                                        )
                                         Text(
                                             text = if (totalScrubIndex != null) {
                                                 "On $scrubLabel"
@@ -375,35 +388,37 @@ fun MovementScreen(
                                 }
                             }
 
-                            Spacer(modifier = Modifier.width(10.dp))
+                            if (!movement.respectBuyDates) {
+                                Spacer(modifier = Modifier.width(10.dp))
 
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (isPositive) wealthColors.gainContainer else wealthColors.lossContainer
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                    horizontalAlignment = Alignment.End
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isPositive) wealthColors.gainContainer else wealthColors.lossContainer
                                 ) {
-                                    Text(
-                                        text = CurrencyFormatter.formatPercent(shownDeltaPercent),
-                                        style = NumericTextStyles.badge,
-                                        color = lineColor,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                    Text(
-                                        text = CurrencyFormatter.formatCompact(
-                                            shownDeltaDisplay,
-                                            dashboard.displayCurrency.code,
-                                            dashboard.isBalanceHidden,
-                                            showSign = true
-                                        ),
-                                        style = NumericTextStyles.subAmount,
-                                        color = lineColor,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        horizontalAlignment = Alignment.End
+                                    ) {
+                                        Text(
+                                            text = CurrencyFormatter.formatPercent(shownDeltaPercent),
+                                            style = NumericTextStyles.badge,
+                                            color = lineColor,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                        Text(
+                                            text = CurrencyFormatter.formatCompact(
+                                                shownDeltaDisplay,
+                                                dashboard.displayCurrency.code,
+                                                dashboard.isBalanceHidden,
+                                                showSign = true
+                                            ),
+                                            style = NumericTextStyles.subAmount,
+                                            color = lineColor,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -416,6 +431,7 @@ fun MovementScreen(
                             scrubIndex = totalScrubIndex,
                             onScrubIndexChange = { totalScrubIndex = it },
                             showZeroBaseline = false,
+                            extendedHoursOverlay = movement.extendedHoursOverlay,
                             rangeSelection = totalRange,
                             onRangeSelectionChange = { totalRange = it },
                             modifier = Modifier
@@ -484,17 +500,26 @@ fun MovementScreen(
                                 )
                                 val dateNote = if (rangeStartPnl != null && rangeEndPnl != null) {
                                     val fromLabel = CurrencyFormatter.formatChartScrubDate(
-                                        rangeStartPnl.timestampSec,
-                                        movement.timeframe
+                                        timestampSec = rangeStartPnl.timestampSec,
+                                        timeframe = movement.timeframe,
+                                        timezoneId = movement.marketTimezoneId,
+                                        timezoneMode = dashboard.chartTimezoneMode
                                     )
                                     val toLabel = CurrencyFormatter.formatChartScrubDate(
-                                        rangeEndPnl.timestampSec,
-                                        movement.timeframe
+                                        timestampSec = rangeEndPnl.timestampSec,
+                                        timeframe = movement.timeframe,
+                                        timezoneId = movement.marketTimezoneId,
+                                        timezoneMode = dashboard.chartTimezoneMode
                                     )
                                     "$fromLabel → $toLabel"
                                 } else {
                                     activePnl?.let { pt ->
-                                        val scrubLabel = CurrencyFormatter.formatChartScrubDate(pt.timestampSec, movement.timeframe)
+                                        val scrubLabel = CurrencyFormatter.formatChartScrubDate(
+                                            timestampSec = pt.timestampSec,
+                                            timeframe = movement.timeframe,
+                                            timezoneId = movement.marketTimezoneId,
+                                            timezoneMode = dashboard.chartTimezoneMode
+                                        )
                                         if (totalScrubIndex != null) "On $scrubLabel" else "Unrealized + Realized · 2 fingers for range"
                                     } ?: "Unrealized + Realized Return"
                                 }
@@ -552,7 +577,7 @@ fun MovementScreen(
                                             softWrap = false
                                         )
                                         Text(
-                                            text = "Total Return",
+                                            text = if (movement.useTimeWeightedReturn) "TWR Return" else "Cost Return",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = lineColor,
                                             maxLines = 1,
@@ -615,6 +640,9 @@ fun MovementScreen(
                             scrubIndex = totalScrubIndex,
                             onScrubIndexChange = { totalScrubIndex = it },
                             showZeroBaseline = true,
+                            extendedHoursOverlay = movement.extendedHoursOverlay?.copy(
+                                regularCloseBaselineValue = null
+                            ),
                             rangeSelection = totalRange,
                             onRangeSelectionChange = { totalRange = it },
                             modifier = Modifier
@@ -631,8 +659,10 @@ fun MovementScreen(
                         ) {
                             Text(
                                 text = CurrencyFormatter.formatChartAxisDate(
-                                    activeTimeline.first().timestampSec,
-                                    movement.timeframe
+                                    timestampSec = activeTimeline.first().timestampSec,
+                                    timeframe = movement.timeframe,
+                                    timezoneId = movement.marketTimezoneId,
+                                    timezoneMode = dashboard.chartTimezoneMode
                                 ),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -646,13 +676,29 @@ fun MovementScreen(
                             }
                             Text(
                                 text = CurrencyFormatter.formatChartAxisDate(
-                                    activeTimeline.last().timestampSec,
-                                    movement.timeframe
+                                    timestampSec = activeTimeline.last().timestampSec,
+                                    timeframe = movement.timeframe,
+                                    timezoneId = movement.marketTimezoneId,
+                                    timezoneMode = dashboard.chartTimezoneMode
                                 ),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                    }
+
+                    movement.extendedHoursOverlay?.let { overlay ->
+                        Spacer(modifier = Modifier.height(4.dp))
+                        val overlayCaption = if (!isPnlMode && overlay.regularCloseBaselineValue != null) {
+                            "Shaded grey: outside regular hours · Dashed line: regular close"
+                        } else {
+                            "Shaded grey: outside regular market hours"
+                        }
+                        Text(
+                            text = overlayCaption,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
@@ -688,12 +734,27 @@ fun MovementScreen(
                         Text(
                             text = when {
                                 rangeStartTs != null && rangeEndTs != null -> {
-                                    val fromLabel = CurrencyFormatter.formatChartScrubDate(rangeStartTs, movement.timeframe)
-                                    val toLabel = CurrencyFormatter.formatChartScrubDate(rangeEndTs, movement.timeframe)
+                                    val fromLabel = CurrencyFormatter.formatChartScrubDate(
+                                        timestampSec = rangeStartTs,
+                                        timeframe = movement.timeframe,
+                                        timezoneId = movement.marketTimezoneId,
+                                        timezoneMode = dashboard.chartTimezoneMode
+                                    )
+                                    val toLabel = CurrencyFormatter.formatChartScrubDate(
+                                        timestampSec = rangeEndTs,
+                                        timeframe = movement.timeframe,
+                                        timezoneId = movement.marketTimezoneId,
+                                        timezoneMode = dashboard.chartTimezoneMode
+                                    )
                                     "$fromLabel → $toLabel · range % change"
                                 }
                                 scrubTimestamp != null -> {
-                                    val tsText = CurrencyFormatter.formatChartScrubDate(scrubTimestamp, movement.timeframe)
+                                    val tsText = CurrencyFormatter.formatChartScrubDate(
+                                        timestampSec = scrubTimestamp,
+                                        timeframe = movement.timeframe,
+                                        timezoneId = movement.marketTimezoneId,
+                                        timezoneMode = dashboard.chartTimezoneMode
+                                    )
                                     "Relative % change on $tsText"
                                 }
                                 else -> "Relative % change over ${movement.timeframe.label} · 2 fingers for range"
@@ -789,7 +850,12 @@ fun MovementScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = CurrencyFormatter.formatChartAxisDate(firstAxisTs, movement.timeframe),
+                                    text = CurrencyFormatter.formatChartAxisDate(
+                                        timestampSec = firstAxisTs,
+                                        timeframe = movement.timeframe,
+                                        timezoneId = movement.marketTimezoneId,
+                                        timezoneMode = dashboard.chartTimezoneMode
+                                    ),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -799,7 +865,12 @@ fun MovementScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Text(
-                                    text = CurrencyFormatter.formatChartAxisDate(lastAxisTs, movement.timeframe),
+                                    text = CurrencyFormatter.formatChartAxisDate(
+                                        timestampSec = lastAxisTs,
+                                        timeframe = movement.timeframe,
+                                        timezoneId = movement.marketTimezoneId,
+                                        timezoneMode = dashboard.chartTimezoneMode
+                                    ),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

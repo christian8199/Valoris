@@ -357,7 +357,12 @@ fun ValorisApp(
                                     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
                                     val movementState by viewModel.movementState.collectAsStateWithLifecycle()
                                     val toHoldings = remember(navigateTo) { { navigateTo(ValorisDestination.Holdings) } }
-                                    val toMovement = remember(navigateTo) { { navigateTo(ValorisDestination.Movement) } }
+                                    val toMovement = remember(navigateTo, viewModel, readyState.dashboard.overviewGraphMode) {
+                                        {
+                                            viewModel.selectMovementGraphMode(readyState.dashboard.overviewGraphMode)
+                                            navigateTo(ValorisDestination.Movement)
+                                        }
+                                    }
                                     OverviewScreen(
                                         dashboard = readyState.dashboard,
                                         movement = movementState,
@@ -448,8 +453,11 @@ fun ValorisApp(
                                         onSelectDisplayCurrency = viewModel::setDisplayCurrency,
                                         onToggleCompactNumbers = viewModel::setUseCompactNumbers,
                                         onToggleShowPnlOnCards = viewModel::setShowPnlOnCards,
+                                        onToggleTimeWeightedReturn = viewModel::setUseTimeWeightedReturn,
                                         onToggleExtendedHoursPrice = viewModel::setShowExtendedHoursPrice,
+                                        onSelectOverviewGraphMode = viewModel::setOverviewGraphMode,
                                         onSelectDefaultChartTimeframe = viewModel::setDefaultChartTimeframe,
+                                        onSelectChartTimezoneMode = viewModel::setChartTimezoneMode,
                                         onToggleBalanceHidden = viewModel::setBalanceHidden,
                                         onSelectRefreshInterval = viewModel::setRefreshInterval,
                                         onEnableAppLock = viewModel::enableAppLock,
@@ -461,9 +469,6 @@ fun ValorisApp(
                                         onConfirmRestoreBackup = viewModel::confirmRestoreBackup,
                                         onDismissRestorePreview = viewModel::dismissRestorePreview,
                                         onSystemPickerStateChanged = { active -> isExternalPickerActive = active },
-                                        onSelectWidgetDisplayMetric = viewModel::setWidgetDisplayMetric,
-                                        onSelectWidgetChartTimeframe = viewModel::setWidgetChartTimeframe,
-                                        onRequestPinWidget = viewModel::requestPinPortfolioWidget,
                                         onBack = goBack
                                     )
                                 }
@@ -480,6 +485,8 @@ fun ValorisApp(
                                         detailState = dState,
                                         displayCurrency = readyState.dashboard.displayCurrency,
                                         isBalanceHidden = readyState.dashboard.isBalanceHidden,
+                                        useTimeWeightedReturn = readyState.dashboard.useTimeWeightedReturn,
+                                        chartTimezoneMode = readyState.dashboard.chartTimezoneMode,
                                         onTimeframeSelect = { tf ->
                                             viewModel.selectDetailTimeframe(target, tf)
                                         },
