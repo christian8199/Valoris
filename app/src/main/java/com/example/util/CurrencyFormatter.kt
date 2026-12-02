@@ -193,16 +193,31 @@ object CurrencyFormatter {
         )
     }
 
+    fun isPerGramCommoditySymbol(symbol: String?): Boolean {
+        val cleanSym = symbol?.trim()?.uppercase(Locale.US).orEmpty()
+        if (cleanSym.isEmpty()) return false
+        return cleanSym.startsWith("PEGADAIAN") ||
+            cleanSym.startsWith("ANTAM") ||
+            cleanSym.startsWith("UBS") ||
+            cleanSym.startsWith("GALERI") ||
+            cleanSym.startsWith("EMAS") ||
+            (cleanSym.contains("GOLD") && cleanSym.contains("IDR"))
+    }
+
     fun unitQuotePerEnteredUnit(
         assetClass: AssetClass,
         unitType: UnitType,
-        marketQuoteNative: Double
+        marketQuoteNative: Double,
+        symbol: String? = null,
+        quoteCurrency: String? = null
     ): Double {
-        return if (assetClass == AssetClass.COMMODITY && unitType == UnitType.GRAMS) {
-            marketQuoteNative / GRAMS_PER_TROY_OZ
-        } else {
-            marketQuoteNative
+        if (assetClass == AssetClass.COMMODITY && unitType == UnitType.GRAMS) {
+            if (isPerGramCommoditySymbol(symbol) || quoteCurrency.equals("IDR", ignoreCase = true)) {
+                return marketQuoteNative
+            }
+            return marketQuoteNative / GRAMS_PER_TROY_OZ
         }
+        return marketQuoteNative
     }
 
     private fun formatDecimal(value: Double, decimals: Int, symbols: DecimalFormatSymbols): String {
@@ -495,6 +510,10 @@ object CuratedAssets {
         AssetPreset("QQQ", "Invesco QQQ Trust", AssetClass.ETF, UnitType.SHARES, "USD", "Nasdaq 100 ETF · NASDAQ"),
         AssetPreset("VWRA.L", "Vanguard FTSE All-World", AssetClass.ETF, UnitType.SHARES, "USD", "Global ETF · LSE"),
         AssetPreset("GC=F", "Gold Futures (Spot Proxy)", AssetClass.COMMODITY, UnitType.GRAMS, "USD", "Precious Metal · oz or g"),
+        AssetPreset("ANTAM-GOLD", "Emas Antam (Logam Mulia)", AssetClass.COMMODITY, UnitType.GRAMS, "IDR", "Emas Antam · IDR / gram"),
+        AssetPreset("PEGADAIAN-GOLD", "Emas Pegadaian", AssetClass.COMMODITY, UnitType.GRAMS, "IDR", "Emas Pegadaian · IDR / gram"),
+        AssetPreset("UBS-GOLD", "Emas UBS", AssetClass.COMMODITY, UnitType.GRAMS, "IDR", "Emas UBS · IDR / gram"),
+        AssetPreset("GALERI24-GOLD", "Emas Galeri 24", AssetClass.COMMODITY, UnitType.GRAMS, "IDR", "Emas Galeri 24 · IDR / gram"),
         AssetPreset("SI=F", "Silver Futures", AssetClass.COMMODITY, UnitType.TROY_OZ, "USD", "Precious Metal · oz or g"),
         AssetPreset("CL=F", "WTI Crude Oil", AssetClass.COMMODITY, UnitType.SHARES, "USD", "Energy Commodity · bbl"),
         AssetPreset("BZ=F", "Brent Crude Oil", AssetClass.COMMODITY, UnitType.SHARES, "USD", "Energy Commodity · bbl"),

@@ -138,6 +138,8 @@ data class ValuedHolding(
     val dayChangeDisplay: Double,
     val unrealizedGainDisplay: Double?,
     val unrealizedGainPercent: Double?,
+    val unrealizedFxGainDisplay: Double? = null,
+    val unrealizedAssetGainDisplay: Double? = null,
     val portfolioWeightPercent: Double,
     val fxRateToDisplay: Double,
     val quoteStatus: QuoteStatus,
@@ -191,7 +193,7 @@ data class PortfolioDashboardData(
     val themeMode: ThemeMode,
     val useCompactNumbers: Boolean,
     val showPnlOnCards: Boolean,
-    val useTimeWeightedReturn: Boolean = true,
+    val useMoneyWeightedReturn: Boolean = true,
     val showExtendedHoursPrice: Boolean = false,
     val overviewGraphMode: MovementGraphMode = MovementGraphMode.ASSET_VALUE,
     val defaultChartTimeframe: ChartTimeframe = ChartTimeframe.MONTH,
@@ -203,6 +205,8 @@ data class PortfolioDashboardData(
     val dayChangePercent: Double,
     val totalUnrealizedGainDisplay: Double?,
     val totalUnrealizedGainPercent: Double?,
+    val totalUnrealizedFxGainDisplay: Double? = null,
+    val totalUnrealizedAssetGainDisplay: Double? = null,
     val valuedHoldings: List<ValuedHolding>,
     val allocationSlices: List<AllocationSlice>,
     val fxRatesList: List<FxRateDisplay>,
@@ -249,6 +253,8 @@ data class AssetTransaction(
     val nativeCurrency: String,
     val realizedPnlNative: Double? = null,
     val depositedToCash: Boolean = false,
+    val counterCurrency: String? = null,
+    val counterAmount: Double? = null,
     val timestampMillis: Long,
     val note: String = ""
 )
@@ -281,7 +287,9 @@ data class PnlTimelinePoint(
     val timestampSec: Long,
     val totalReturnDisplay: Double,
     val unrealizedDisplay: Double,
-    val realizedDisplay: Double
+    val realizedDisplay: Double,
+    val twrFactorAtPoint: Double = 1.0,
+    val bucketFactor: Double = 1.0
 )
 
 @Immutable
@@ -307,7 +315,7 @@ data class PortfolioMovementData(
     val timeframe: ChartTimeframe = ChartTimeframe.MONTH,
     val graphMode: MovementGraphMode = MovementGraphMode.ASSET_VALUE,
     val respectBuyDates: Boolean = true,
-    val useTimeWeightedReturn: Boolean = true,
+    val useMoneyWeightedReturn: Boolean = true,
     val hasAnyBuyDates: Boolean = false,
     val totalTimeline: List<HistoricalPoint> = emptyList(),
     val pnlTimeline: List<PnlTimelinePoint> = emptyList(),

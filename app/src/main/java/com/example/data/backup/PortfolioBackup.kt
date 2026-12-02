@@ -102,6 +102,8 @@ data class BackupTransaction(
     val nativeCurrency: String,
     val realizedPnlNative: Double? = null,
     val depositedToCash: Boolean = false,
+    val counterCurrency: String? = null,
+    val counterAmount: Double? = null,
     val timestampMillis: Long,
     val note: String = ""
 ) {
@@ -127,6 +129,8 @@ data class BackupTransaction(
             nativeCurrency = nativeCurrency.trim().uppercase().ifBlank { "USD" },
             realizedPnlNative = realizedPnlNative?.takeIf { it.isFinite() },
             depositedToCash = depositedToCash,
+            counterCurrency = counterCurrency?.trim()?.uppercase()?.takeIf { it.isNotBlank() },
+            counterAmount = counterAmount?.takeIf { it.isFinite() && it >= 0.0 },
             timestampMillis = timestampMillis.takeIf { it > 0L } ?: System.currentTimeMillis(),
             note = note
         )
@@ -147,6 +151,8 @@ data class BackupTransaction(
             nativeCurrency = entity.nativeCurrency,
             realizedPnlNative = entity.realizedPnlNative,
             depositedToCash = entity.depositedToCash,
+            counterCurrency = entity.counterCurrency,
+            counterAmount = entity.counterAmount,
             timestampMillis = entity.timestampMillis,
             note = entity.note
         )
@@ -180,7 +186,7 @@ data class BackupPreferences(
     val themeMode: String = ThemeMode.SYSTEM.name,
     val useCompactNumbers: Boolean = false,
     val showPnlOnCards: Boolean = true,
-    val useTimeWeightedReturn: Boolean = true,
+    val useMoneyWeightedReturn: Boolean = true,
     val showExtendedHoursPrice: Boolean = false,
     val overviewGraphMode: String = MovementGraphMode.ASSET_VALUE.name,
     val defaultChartTimeframe: String = ChartTimeframe.MONTH.name,
@@ -194,7 +200,7 @@ data class BackupPreferences(
             themeMode = prefs.themeMode.name,
             useCompactNumbers = prefs.useCompactNumbers,
             showPnlOnCards = prefs.showPnlOnCards,
-            useTimeWeightedReturn = prefs.useTimeWeightedReturn,
+            useMoneyWeightedReturn = prefs.useMoneyWeightedReturn,
             showExtendedHoursPrice = prefs.showExtendedHoursPrice,
             overviewGraphMode = prefs.overviewGraphMode.name,
             defaultChartTimeframe = prefs.defaultChartTimeframe.name,

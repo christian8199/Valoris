@@ -108,13 +108,15 @@ fun HoldingLedgerCard(
     val pnlDisplayText = remember(
         showPnlOnCards,
         isCash,
+        holding.nativeCurrency,
         item.unrealizedGainDisplay,
         item.unrealizedGainPercent,
         displayCurrency.code,
         isBalanceHidden
     ) {
         val gain = item.unrealizedGainDisplay
-        if (!isCash && showPnlOnCards && gain != null) {
+        val showForThisCard = !isCash || !holding.nativeCurrency.equals(displayCurrency.code, ignoreCase = true)
+        if (showForThisCard && showPnlOnCards && gain != null) {
             val pnlAmountText = CurrencyFormatter.formatCompact(
                 amount = gain,
                 currencyCode = displayCurrency.code,
@@ -122,7 +124,8 @@ fun HoldingLedgerCard(
                 showSign = true
             )
             val pnlPctText = CurrencyFormatter.formatPercent(item.unrealizedGainPercent ?: 0.0)
-            "P&L $pnlAmountText ($pnlPctText)"
+            val prefix = if (isCash) "FX P&L" else "P&L"
+            "$prefix $pnlAmountText ($pnlPctText)"
         } else {
             null
         }
@@ -350,6 +353,18 @@ fun HoldingLedgerCard(
                         maxLines = 1,
                         softWrap = false
                     )
+                    if (pnlDisplayText != null) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        val isPnlGain = (item.unrealizedGainDisplay ?: 0.0) >= 0.0
+                        val pnlColor = if (isPnlGain) wealthColors.gain else wealthColors.loss
+                        Text(
+                            text = pnlDisplayText,
+                            style = NumericTextStyles.subAmount,
+                            color = pnlColor,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
             }
         }

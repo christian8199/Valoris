@@ -34,6 +34,9 @@
 -dontwarn org.conscrypt.**
 -dontwarn org.openjsse.**
 
+# Glance ActionCallback: keep zero-arg constructors so RunCallbackAction can instantiate them
+-keep class * implements androidx.glance.appwidget.action.ActionCallback { public <init>(); }
+
 
 
 

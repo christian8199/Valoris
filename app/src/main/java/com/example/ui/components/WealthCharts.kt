@@ -272,8 +272,8 @@ fun InteractiveTotalMovementChart(
         if (points.size < 2) {
             Triple(0.0, 0.0, 1.0)
         } else {
-            var min = if (showZeroBaseline) 0.0 else Double.MAX_VALUE
-            var max = if (showZeroBaseline) 0.0 else -Double.MAX_VALUE
+            var min = Double.MAX_VALUE
+            var max = -Double.MAX_VALUE
             for (i in points.indices) {
                 val v = points[i].value
                 if (v < min) min = v
@@ -780,6 +780,7 @@ private fun Modifier.chartScrubGestures(
         if (pointCount < 2) return@pointerInput
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
+            currentRangeCallback?.invoke(null)
             val touchSlop = viewConfiguration.touchSlop
             var dragLocked = false
             var rangeLocked = false
@@ -866,9 +867,6 @@ private fun Modifier.chartScrubGestures(
             } finally {
                 if (lastScrub != null) {
                     currentScrubCallback(null)
-                }
-                if (lastRange != null) {
-                    currentRangeCallback?.invoke(null)
                 }
             }
         }

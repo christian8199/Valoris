@@ -13,9 +13,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CachedQuoteEntity::class,
         FxRateEntity::class,
         NetWorthSnapshotEntity::class,
-        TransactionEntity::class
+        TransactionEntity::class,
+        HistoricalFxEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class ValorisDatabase : RoomDatabase() {
@@ -24,6 +25,7 @@ abstract class ValorisDatabase : RoomDatabase() {
     abstract fun fxRateDao(): FxRateDao
     abstract fun snapshotDao(): SnapshotDao
     abstract fun transactionDao(): TransactionDao
+    abstract fun historicalFxDao(): HistoricalFxDao
 
     companion object {
         @Volatile
@@ -69,6 +71,23 @@ abstract class ValorisDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `transactions` ADD COLUMN `counterCurrency` TEXT")
+                db.execSQL("ALTER TABLE `transactions` ADD COLUMN `counterAmount` REAL")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `historical_fx_rates` (
+                        `currencyCode` TEXT NOT NULL,
+                        `pointsCsv` TEXT NOT NULL,
+                        `fetchedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`currencyCode`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): ValorisDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -76,7 +95,7 @@ abstract class ValorisDatabase : RoomDatabase() {
                     ValorisDatabase::class.java,
                     "valoris_portfolio.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                 INSTANCE = instance
                 instance

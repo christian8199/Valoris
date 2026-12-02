@@ -80,7 +80,7 @@ fun SettingsScreen(
     onSelectDisplayCurrency: (SupportedCurrency) -> Unit,
     onToggleCompactNumbers: (Boolean) -> Unit,
     onToggleShowPnlOnCards: (Boolean) -> Unit,
-    onToggleTimeWeightedReturn: (Boolean) -> Unit,
+    onToggleMoneyWeightedReturn: (Boolean) -> Unit,
     onToggleExtendedHoursPrice: (Boolean) -> Unit,
     onSelectOverviewGraphMode: (MovementGraphMode) -> Unit,
     onSelectDefaultChartTimeframe: (ChartTimeframe) -> Unit,
@@ -435,10 +435,10 @@ fun SettingsScreen(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                     SettingsToggleRow(
-                        title = "Time-Weighted Return (TWR %)",
-                        subtitle = "Calculate profit % using sub-period returns without deposit/withdrawal timing distortion",
-                        checked = dashboard.useTimeWeightedReturn,
-                        onCheckedChange = onToggleTimeWeightedReturn,
+                        title = "Money-Weighted Return (MWR %)",
+                        subtitle = "Calculate profit % relative to invested capital and cash flow timing",
+                        checked = dashboard.useMoneyWeightedReturn,
+                        onCheckedChange = onToggleMoneyWeightedReturn,
                         testTag = "switch_time_weighted_return"
                     )
 

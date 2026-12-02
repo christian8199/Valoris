@@ -61,6 +61,9 @@ import com.example.domain.model.ValuedHolding
 import com.example.util.CuratedAssets
 import com.example.util.CurrencyFormatter
 
+import androidx.compose.material3.Switch
+import androidx.compose.ui.text.font.FontWeight
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AddEditHoldingSheet(
@@ -70,13 +73,14 @@ fun AddEditHoldingSheet(
     isSearchingSymbol: Boolean,
     onSearchSymbolChange: (String) -> Unit,
     onAddBuyToExisting: (ValuedHolding) -> Unit,
-    onSave: (Holding) -> Unit,
+    onSave: (Holding, Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
     BackHandler(onBack = onDismiss)
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val isEditing = existingHolding != null
+    var deductFromCash by remember { mutableStateOf(false) }
 
     var assetClass by remember(existingHolding) {
         mutableStateOf(existingHolding?.assetClass ?: AssetClass.STOCK)
@@ -585,6 +589,41 @@ fun AddEditHoldingSheet(
                 }
             }
 
+            if (!isEditing && assetClass != AssetClass.CASH) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Deduct from ${nativeCurrency.ifBlank { "USD" }} Cash",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Deduct purchase cost from CASH-${nativeCurrency.ifBlank { "USD" }.uppercase()}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = deductFromCash,
+                            onCheckedChange = { deductFromCash = it }
+                        )
+                    }
+                }
+            }
+
             validationError?.let { error ->
                 Text(
                     text = error,
@@ -622,7 +661,8 @@ fun AddEditHoldingSheet(
                                     manualPriceOverride = manualPriceText.toDoubleOrNull()?.takeIf { it > 0.0 },
                                     accountLabel = accountLabel.trim(),
                                     buyDateMillis = buyDateMillis
-                                )
+                                ),
+                                deductFromCash
                             )
                         }
                     }

@@ -74,7 +74,7 @@ fun HoldingDetailSheet(
     detailState: HoldingDetailState,
     displayCurrency: SupportedCurrency,
     isBalanceHidden: Boolean,
-    useTimeWeightedReturn: Boolean = true,
+    useMoneyWeightedReturn: Boolean = true,
     chartTimezoneMode: ChartTimezoneMode = ChartTimezoneMode.DEVICE_TIME,
     onTimeframeSelect: (ChartTimeframe) -> Unit,
     onAddBuyClick: () -> Unit,
@@ -455,16 +455,23 @@ fun HoldingDetailSheet(
                         }
                         if (detailState.extendedHoursOverlay != null) {
                             Spacer(modifier = Modifier.height(4.dp))
-                            val closeNote = if (detailState.extendedHoursOverlay.regularCloseBaselineValue != null) {
-                                "Shaded grey: outside regular hours · Dashed line: regular close"
-                            } else {
-                                "Shaded grey: outside regular market hours"
+                            val hasCostBaseline = detailState.extendedHoursOverlay.regularCloseBaselineValue != null
+                            val closeNote = buildString {
+                                if (detailState.extendedHoursOverlay.isOutsideRegularHours.isNotEmpty()) {
+                                    append("Shaded grey: outside regular market hours")
+                                }
+                                if (hasCostBaseline) {
+                                    if (isNotEmpty()) append(" · ")
+                                    append("Dashed line: average cost (price without profit)")
+                                }
                             }
-                            Text(
-                                text = closeNote,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            if (closeNote.isNotBlank()) {
+                                Text(
+                                    text = closeNote,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                 }
@@ -521,7 +528,7 @@ fun HoldingDetailSheet(
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         DetailMetricRow(
-                            label = "Unrealized P&L (${if (useTimeWeightedReturn) "TWR" else "Cost"})",
+                            label = "Unrealized P&L (${if (useMoneyWeightedReturn) "MWR" else "Cost"})",
                             value = "${
                                 CurrencyFormatter.formatAmount(
                                     gain,
@@ -532,6 +539,31 @@ fun HoldingDetailSheet(
                             } (${CurrencyFormatter.formatPercent(item.unrealizedGainPercent ?: 0.0)})",
                             valueColor = if (isPnlGain) wealthColors.gain else wealthColors.loss
                         )
+                        if (item.holding.nativeCurrency != displayCurrency.code && item.unrealizedAssetGainDisplay != null && item.unrealizedFxGainDisplay != null) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            val isAssetGain = item.unrealizedAssetGainDisplay >= 0.0
+                            DetailMetricRow(
+                                label = "  ├ Asset Price Gain",
+                                value = CurrencyFormatter.formatAmount(
+                                    item.unrealizedAssetGainDisplay,
+                                    displayCurrency.code,
+                                    isBalanceHidden,
+                                    showSign = true
+                                ),
+                                valueColor = if (isAssetGain) wealthColors.gain else wealthColors.loss
+                            )
+                            val isFxGain = item.unrealizedFxGainDisplay >= 0.0
+                            DetailMetricRow(
+                                label = "  └ FX Exchange Gain",
+                                value = CurrencyFormatter.formatAmount(
+                                    item.unrealizedFxGainDisplay,
+                                    displayCurrency.code,
+                                    isBalanceHidden,
+                                    showSign = true
+                                ),
+                                valueColor = if (isFxGain) wealthColors.gain else wealthColors.loss
+                            )
+                        }
                     }
                     if (item.holding.buyDateMillis != null) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

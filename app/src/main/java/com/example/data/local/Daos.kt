@@ -113,3 +113,15 @@ interface TransactionDao {
     @Query("DELETE FROM transactions")
     suspend fun deleteAllTransactions()
 }
+
+@Dao
+interface HistoricalFxDao {
+    @Query("SELECT * FROM historical_fx_rates")
+    fun observeAllRates(): Flow<List<HistoricalFxEntity>>
+
+    @Query("SELECT * FROM historical_fx_rates")
+    suspend fun getAllRatesOnce(): List<HistoricalFxEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertRates(rates: List<HistoricalFxEntity>)
+}

@@ -375,7 +375,7 @@ fun OverviewScreen(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         Text(
-                                            text = if (dashboard.useTimeWeightedReturn) "P&L · TWR" else "P&L · Cost",
+                                            text = if (dashboard.useMoneyWeightedReturn) "P&L · MWR" else "P&L · Cost",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = wealthColors.onHeroCardMuted,
                                             maxLines = 1,
@@ -400,6 +400,28 @@ fun OverviewScreen(
                                             softWrap = false
                                         )
                                     }
+                                }
+                            }
+
+                            if (dashboard.totalUnrealizedFxGainDisplay != null && dashboard.totalUnrealizedAssetGainDisplay != null) {
+                                val assetGain = dashboard.totalUnrealizedAssetGainDisplay
+                                val fxGain = dashboard.totalUnrealizedFxGainDisplay
+                                val assetColor = if (assetGain >= 0.0) wealthColors.heroBadgeGain else wealthColors.heroBadgeLoss
+                                val fxColor = if (fxGain >= 0.0) wealthColors.heroBadgeGain else wealthColors.heroBadgeLoss
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                                ) {
+                                    Text(
+                                        text = "Asset Price: ${CurrencyFormatter.formatCompact(assetGain, dashboard.displayCurrency.code, dashboard.isBalanceHidden, showSign = true)}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = assetColor
+                                    )
+                                    Text(
+                                        text = "FX Exchange Gain: ${CurrencyFormatter.formatCompact(fxGain, dashboard.displayCurrency.code, dashboard.isBalanceHidden, showSign = true)}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = fxColor
+                                    )
                                 }
                             }
 
@@ -584,13 +606,22 @@ fun OverviewScreen(
                                 ) {
                                     if (isOverviewReturnMode) {
                                         if (movement.pnlTimeline.size >= 2) {
+                                            val firstPnl = movement.pnlTimeline.firstOrNull()?.totalReturnDisplay ?: 0.0
+                                            val lastPnl = movement.pnlTimeline.lastOrNull()?.totalReturnDisplay ?: 0.0
+                                            val pnlWindow = lastPnl - firstPnl
+                                            val firstVal = movement.totalTimeline.firstOrNull()?.value ?: 0.0
+                                            val windowReturnPct = if (firstVal > 0.0) {
+                                                (pnlWindow / firstVal) * 100.0
+                                            } else {
+                                                movement.latestReturnPercent
+                                            }
                                             val amountTxt = CurrencyFormatter.formatCompact(
-                                                amount = movement.latestTotalReturnDisplay,
+                                                amount = pnlWindow,
                                                 currencyCode = dashboard.displayCurrency.code,
                                                 isHidden = dashboard.isBalanceHidden,
                                                 showSign = true
                                             )
-                                            "${movement.timeframe.label} · $amountTxt (${CurrencyFormatter.formatPercent(movement.latestReturnPercent)})"
+                                            "${movement.timeframe.label} · $amountTxt (${CurrencyFormatter.formatPercent(windowReturnPct)})"
                                         } else {
                                             val gain = dashboard.totalUnrealizedGainDisplay
                                             if (gain != null) {
@@ -640,7 +671,7 @@ fun OverviewScreen(
                         val trendColor = when {
                             isOverviewReturnMode -> {
                                 val metric = if (movement.pnlTimeline.size >= 2) {
-                                    movement.latestTotalReturnDisplay
+                                    (movement.pnlTimeline.lastOrNull()?.totalReturnDisplay ?: 0.0) - (movement.pnlTimeline.firstOrNull()?.totalReturnDisplay ?: 0.0)
                                 } else {
                                     last
                                 }

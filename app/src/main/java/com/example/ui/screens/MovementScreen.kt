@@ -431,7 +431,7 @@ fun MovementScreen(
                             scrubIndex = totalScrubIndex,
                             onScrubIndexChange = { totalScrubIndex = it },
                             showZeroBaseline = false,
-                            extendedHoursOverlay = movement.extendedHoursOverlay,
+                            extendedHoursOverlay = movement.extendedHoursOverlay?.copy(isOutsideRegularHours = emptyList()),
                             rangeSelection = totalRange,
                             onRangeSelectionChange = { totalRange = it },
                             modifier = Modifier
@@ -443,6 +443,7 @@ fun MovementScreen(
                         val rangeEndPnl = totalRange?.let { movement.pnlTimeline.getOrNull(it.last) }
                         val isRanging = rangeStartPnl != null && rangeEndPnl != null
 
+                        val firstPnl = movement.pnlTimeline.firstOrNull()
                         val activePnl = if (isRanging) {
                             rangeEndPnl
                         } else {
@@ -452,16 +453,22 @@ fun MovementScreen(
 
                         val pnlVal = if (rangeStartPnl != null && rangeEndPnl != null) {
                             rangeEndPnl.totalReturnDisplay - rangeStartPnl.totalReturnDisplay
+                        } else if (firstPnl != null && activePnl != null) {
+                            activePnl.totalReturnDisplay - firstPnl.totalReturnDisplay
                         } else {
                             activePnl?.totalReturnDisplay ?: movement.latestTotalReturnDisplay
                         }
                         val unrealVal = if (rangeStartPnl != null && rangeEndPnl != null) {
                             rangeEndPnl.unrealizedDisplay - rangeStartPnl.unrealizedDisplay
+                        } else if (firstPnl != null && activePnl != null) {
+                            activePnl.unrealizedDisplay - firstPnl.unrealizedDisplay
                         } else {
                             activePnl?.unrealizedDisplay ?: movement.latestUnrealizedPnlDisplay
                         }
                         val realVal = if (rangeStartPnl != null && rangeEndPnl != null) {
                             rangeEndPnl.realizedDisplay - rangeStartPnl.realizedDisplay
+                        } else if (firstPnl != null && activePnl != null) {
+                            activePnl.realizedDisplay - firstPnl.realizedDisplay
                         } else {
                             activePnl?.realizedDisplay ?: movement.latestRealizedPnlDisplay
                         }
@@ -541,43 +548,43 @@ fun MovementScreen(
                                     horizontalAlignment = Alignment.End
                                 ) {
                                     if (isRanging) {
-                                        val startValue = totalRange?.first?.let { movement.totalTimeline.getOrNull(it)?.value }
-                                        val rangeRatioPct = if (startValue != null && startValue > 0.0) {
+                                        val startValue = totalRange?.first?.let { movement.totalTimeline.getOrNull(it)?.value } ?: 0.0
+                                        val rangeReturnPct = if (startValue > 0.0) {
                                             (pnlVal / startValue) * 100.0
-                                        } else null
+                                        } else {
+                                            0.0
+                                        }
+
                                         Text(
-                                            text = if (rangeRatioPct != null) {
-                                                CurrencyFormatter.formatPercent(rangeRatioPct)
-                                            } else {
-                                                CurrencyFormatter.formatCompact(
-                                                    amount = pnlVal,
-                                                    currencyCode = dashboard.displayCurrency.code,
-                                                    isHidden = dashboard.isBalanceHidden,
-                                                    showSign = true
-                                                )
-                                            },
+                                            text = CurrencyFormatter.formatPercent(rangeReturnPct),
                                             style = NumericTextStyles.badge,
                                             color = lineColor,
                                             maxLines = 1,
                                             softWrap = false
                                         )
                                         Text(
-                                            text = "Range Δ",
+                                            text = "Range Return",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = lineColor,
                                             maxLines = 1,
                                             softWrap = false
                                         )
                                     } else {
+                                        val firstVal = movement.totalTimeline.firstOrNull()?.value ?: 0.0
+                                        val displayReturnPct = if (firstVal > 0.0) {
+                                            (pnlVal / firstVal) * 100.0
+                                        } else {
+                                            movement.latestReturnPercent
+                                        }
                                         Text(
-                                            text = CurrencyFormatter.formatPercent(movement.latestReturnPercent),
+                                            text = CurrencyFormatter.formatPercent(displayReturnPct),
                                             style = NumericTextStyles.badge,
                                             color = lineColor,
                                             maxLines = 1,
                                             softWrap = false
                                         )
                                         Text(
-                                            text = if (movement.useTimeWeightedReturn) "TWR Return" else "Cost Return",
+                                            text = if (movement.useMoneyWeightedReturn) "MWR Return" else "Cost Return",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = lineColor,
                                             maxLines = 1,
@@ -641,6 +648,7 @@ fun MovementScreen(
                             onScrubIndexChange = { totalScrubIndex = it },
                             showZeroBaseline = true,
                             extendedHoursOverlay = movement.extendedHoursOverlay?.copy(
+                                isOutsideRegularHours = emptyList(),
                                 regularCloseBaselineValue = null
                             ),
                             rangeSelection = totalRange,
@@ -688,17 +696,15 @@ fun MovementScreen(
                     }
 
                     movement.extendedHoursOverlay?.let { overlay ->
-                        Spacer(modifier = Modifier.height(4.dp))
-                        val overlayCaption = if (!isPnlMode && overlay.regularCloseBaselineValue != null) {
-                            "Shaded grey: outside regular hours · Dashed line: regular close"
-                        } else {
-                            "Shaded grey: outside regular market hours"
+                        val hasBaseline = overlay.regularCloseBaselineValue != null
+                        if (!isPnlMode && hasBaseline) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Dashed line: average cost (value without return)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
-                        Text(
-                            text = overlayCaption,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                 }
             }

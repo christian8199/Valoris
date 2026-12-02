@@ -156,4 +156,15 @@ object NetworkModule {
             .build()
             .create(FrankfurterFxService::class.java)
     }
+
+    private const val LOGAM_MULIA_BASE_URL = "https://logam-mulia-api.iamutaki.workers.dev/"
+
+    val logamMuliaApiService: LogamMuliaApiService by lazy {
+        Retrofit.Builder()
+            .baseUrl(LOGAM_MULIA_BASE_URL)
+            .client(okHttpClient)
+            .addConverterFactory(MoshiConverterFactory.create(moshi))
+            .build()
+            .create(LogamMuliaApiService::class.java)
+    }
 }

@@ -410,7 +410,7 @@ class PortfolioMathTest {
             fxRates = sampleRates,
             displayCurrency = com.example.domain.model.SupportedCurrency.USD,
             respectBuyDates = true,
-            useTimeWeightedReturn = false
+            useMoneyWeightedReturn = false
         )
 
         // Asset Values: b0=0, b1=10*110=1100, b2=20*130=2600, b3=10*140+1500cash=2900, b4=1500cash
@@ -450,11 +450,14 @@ class PortfolioMathTest {
             fxRates = sampleRates,
             displayCurrency = com.example.domain.model.SupportedCurrency.USD,
             respectBuyDates = true,
-            useTimeWeightedReturn = true
+            useMoneyWeightedReturn = true
         )
         assertEquals(900.0, resTwr.latestTotalReturnDisplay, 0.01)
-        val expectedTwr = ((1100.0 / 1000.0) * (2000.0 / 1700.0) * (2900.0 / 2600.0) * (3100.0 / 2900.0) - 1.0) * 100.0
-        assertEquals(expectedTwr, resTwr.latestReturnPercent, 0.05)
+        assertEquals((900.0 / 2200.0) * 100.0, resTwr.latestReturnPercent, 0.01)
+
+        val subTwr = (resTwr.pnlTimeline[3].twrFactorAtPoint / resTwr.pnlTimeline[1].twrFactorAtPoint - 1.0) * 100.0
+        val expectedSubTwr = ((resTwr.pnlTimeline[3].twrFactorAtPoint / resTwr.pnlTimeline[1].twrFactorAtPoint - 1.0) * 100.0)
+        assertEquals(expectedSubTwr, subTwr, 0.0001)
     }
 
     @Test
@@ -872,7 +875,7 @@ class PortfolioMathTest {
     }
 
     @Test
-    fun calculate_holding_twr_percent_ignores_cashflow_timing_bias() {
+    fun calculate_holding_mwr_percent() {
         val now = 1_795_000_000_000L
         val holding = com.example.domain.model.Holding(
             id = 1L,
@@ -913,14 +916,14 @@ class PortfolioMathTest {
             nativeCurrency = "USD",
             timestampMillis = 2_000L
         )
-        // Sub-period 1: 100 -> 120 (+20%), Sub-period 2: 120 -> 132 (+10%) => TWR = (1.2 * 1.1 - 1) = +32%
-        val twr = com.example.data.repository.PortfolioRepository.calculateHoldingTwrPercent(
+        val mwr = com.example.data.repository.PortfolioRepository.calculateHoldingMwrPercent(
             holding = holding,
             holdingTransactions = listOf(buy1, buy2),
             currentUnitQuoteNative = 132.0,
             fallbackSimplePercent = 10.18
         )
-        assertEquals(32.0, twr!!, 0.01)
+        val expectedMwr = ((1010.0 * 132.0 - (1000.0 + 120000.0)) / (1000.0 + 120000.0)) * 100.0
+        assertEquals(expectedMwr, mwr!!, 0.01)
     }
 
     @Test

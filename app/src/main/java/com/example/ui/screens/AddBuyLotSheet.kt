@@ -30,6 +30,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
@@ -57,7 +58,7 @@ import com.example.util.CurrencyFormatter
 fun AddBuyLotSheet(
     target: ValuedHolding,
     displayCurrency: SupportedCurrency,
-    onConfirmBuy: (addedQuantity: Double, buyPricePerUnit: Double?, buyDateMillis: Long?) -> Unit,
+    onConfirmBuy: (addedQuantity: Double, buyPricePerUnit: Double?, deductFromCash: Boolean, buyDateMillis: Long?) -> Unit,
     onDismiss: () -> Unit
 ) {
     BackHandler(onBack = onDismiss)
@@ -74,6 +75,7 @@ fun AddBuyLotSheet(
             else CurrencyFormatter.formatPlainInputNumber(target.unitQuoteNative)
         )
     }
+    var deductFromCash by remember { mutableStateOf(false) }
     var buyDateMillis by remember { mutableStateOf<Long?>(System.currentTimeMillis()) }
     var showDatePicker by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
@@ -213,6 +215,39 @@ fun AddBuyLotSheet(
                         .fillMaxWidth()
                         .testTag("add_buy_price_input")
                 )
+
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Deduct from ${holding.nativeCurrency} Cash",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Deduct purchase cost from CASH-${holding.nativeCurrency.uppercase()}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = deductFromCash,
+                            onCheckedChange = { deductFromCash = it }
+                        )
+                    }
+                }
             }
 
             Surface(
@@ -340,7 +375,7 @@ fun AddBuyLotSheet(
                     if (qty == null || qty <= 0.0) {
                         validationError = "Please enter a positive quantity to add."
                     } else {
-                        onConfirmBuy(qty, buyPriceText.toDoubleOrNull(), buyDateMillis)
+                        onConfirmBuy(qty, buyPriceText.toDoubleOrNull(), deductFromCash, buyDateMillis)
                     }
                 },
                 modifier = Modifier

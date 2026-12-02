@@ -435,7 +435,10 @@ fun ValorisApp(
                                         isRefreshing = isRefreshing,
                                         onSelectDisplayCurrency = viewModel::setDisplayCurrency,
                                         onSelectRefreshInterval = viewModel::setRefreshInterval,
-                                        onRefreshClick = refreshMarketExplicit
+                                        onRefreshClick = refreshMarketExplicit,
+                                        onConvertCurrency = { from, to, amt, rate, date ->
+                                            viewModel.convertCurrency(from, to, amt, rate, date)
+                                        }
                                     )
                                 }
 
@@ -453,7 +456,7 @@ fun ValorisApp(
                                         onSelectDisplayCurrency = viewModel::setDisplayCurrency,
                                         onToggleCompactNumbers = viewModel::setUseCompactNumbers,
                                         onToggleShowPnlOnCards = viewModel::setShowPnlOnCards,
-                                        onToggleTimeWeightedReturn = viewModel::setUseTimeWeightedReturn,
+                                        onToggleMoneyWeightedReturn = viewModel::setUseMoneyWeightedReturn,
                                         onToggleExtendedHoursPrice = viewModel::setShowExtendedHoursPrice,
                                         onSelectOverviewGraphMode = viewModel::setOverviewGraphMode,
                                         onSelectDefaultChartTimeframe = viewModel::setDefaultChartTimeframe,
@@ -485,7 +488,7 @@ fun ValorisApp(
                                         detailState = dState,
                                         displayCurrency = readyState.dashboard.displayCurrency,
                                         isBalanceHidden = readyState.dashboard.isBalanceHidden,
-                                        useTimeWeightedReturn = readyState.dashboard.useTimeWeightedReturn,
+                                        useMoneyWeightedReturn = readyState.dashboard.useMoneyWeightedReturn,
                                         chartTimezoneMode = readyState.dashboard.chartTimezoneMode,
                                         onTimeframeSelect = { tf ->
                                             viewModel.selectDetailTimeframe(target, tf)
@@ -519,13 +522,14 @@ fun ValorisApp(
                                     AddBuyLotSheet(
                                         target = target,
                                         displayCurrency = readyState.dashboard.displayCurrency,
-                                        onConfirmBuy = { addedQty, buyPrice, buyDate ->
+                                        onConfirmBuy = { addedQty, buyPrice, deductFromCash, buyDate ->
                                             viewModel.addBuyToHolding(
                                                 holdingId = target.holding.id,
                                                 symbol = target.holding.symbol,
                                                 addedQuantity = addedQty,
                                                 buyPricePerUnit = buyPrice,
-                                                buyDateMillis = buyDate
+                                                buyDateMillis = buyDate,
+                                                deductFromCash = deductFromCash
                                             )
                                             addBuyTargetHoldingId = null
                                         },
@@ -571,8 +575,8 @@ fun ValorisApp(
                                         editingHolding = null
                                         addBuyTargetHoldingId = owned.holding.id
                                     },
-                                    onSave = { holding ->
-                                        viewModel.saveHolding(holding)
+                                    onSave = { holding, deductFromCash ->
+                                        viewModel.saveHolding(holding, deductFromCash = deductFromCash)
                                         showAddEditSheet = false
                                         editingHolding = null
                                     },

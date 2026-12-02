@@ -28,7 +28,7 @@ data class UserPreferences(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val useCompactNumbers: Boolean = false,
     val showPnlOnCards: Boolean = true,
-    val useTimeWeightedReturn: Boolean = true,
+    val useMoneyWeightedReturn: Boolean = true,
     val showExtendedHoursPrice: Boolean = false,
     val overviewGraphMode: MovementGraphMode = MovementGraphMode.ASSET_VALUE,
     val defaultChartTimeframe: ChartTimeframe = ChartTimeframe.MONTH,
@@ -55,7 +55,7 @@ class UserPreferencesRepository(context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val USE_COMPACT_NUMBERS = booleanPreferencesKey("use_compact_numbers")
         val SHOW_PNL_ON_CARDS = booleanPreferencesKey("show_pnl_on_cards")
-        val USE_TIME_WEIGHTED_RETURN = booleanPreferencesKey("use_time_weighted_return")
+        val USE_MONEY_WEIGHTED_RETURN = booleanPreferencesKey("use_money_weighted_return")
         val SHOW_EXTENDED_HOURS_PRICE = booleanPreferencesKey("show_extended_hours_price")
         val OVERVIEW_GRAPH_MODE = stringPreferencesKey("overview_graph_mode")
         val DEFAULT_CHART_TIMEFRAME = stringPreferencesKey("default_chart_timeframe")
@@ -82,7 +82,7 @@ class UserPreferencesRepository(context: Context) {
             themeMode = ThemeMode.fromName(prefs[Keys.THEME_MODE]),
             useCompactNumbers = prefs[Keys.USE_COMPACT_NUMBERS] ?: false,
             showPnlOnCards = prefs[Keys.SHOW_PNL_ON_CARDS] ?: true,
-            useTimeWeightedReturn = prefs[Keys.USE_TIME_WEIGHTED_RETURN] ?: true,
+            useMoneyWeightedReturn = prefs[Keys.USE_MONEY_WEIGHTED_RETURN] ?: true,
             showExtendedHoursPrice = prefs[Keys.SHOW_EXTENDED_HOURS_PRICE] ?: false,
             overviewGraphMode = MovementGraphMode.fromName(prefs[Keys.OVERVIEW_GRAPH_MODE]),
             defaultChartTimeframe = ChartTimeframe.fromName(prefs[Keys.DEFAULT_CHART_TIMEFRAME]),
@@ -145,9 +145,9 @@ class UserPreferencesRepository(context: Context) {
         }
     }
 
-    suspend fun setUseTimeWeightedReturn(useTwr: Boolean) {
+    suspend fun setUseMoneyWeightedReturn(useMwr: Boolean) {
         appContext.dataStore.edit { prefs ->
-            prefs[Keys.USE_TIME_WEIGHTED_RETURN] = useTwr
+            prefs[Keys.USE_MONEY_WEIGHTED_RETURN] = useMwr
         }
     }
 
@@ -239,7 +239,7 @@ class UserPreferencesRepository(context: Context) {
         themeMode: ThemeMode,
         useCompactNumbers: Boolean,
         showPnlOnCards: Boolean,
-        useTimeWeightedReturn: Boolean,
+        useMoneyWeightedReturn: Boolean,
         showExtendedHoursPrice: Boolean,
         overviewGraphMode: MovementGraphMode = MovementGraphMode.ASSET_VALUE,
         defaultChartTimeframe: ChartTimeframe,
@@ -252,7 +252,7 @@ class UserPreferencesRepository(context: Context) {
             prefs[Keys.THEME_MODE] = themeMode.name
             prefs[Keys.USE_COMPACT_NUMBERS] = useCompactNumbers
             prefs[Keys.SHOW_PNL_ON_CARDS] = showPnlOnCards
-            prefs[Keys.USE_TIME_WEIGHTED_RETURN] = useTimeWeightedReturn
+            prefs[Keys.USE_MONEY_WEIGHTED_RETURN] = useMoneyWeightedReturn
             prefs[Keys.SHOW_EXTENDED_HOURS_PRICE] = showExtendedHoursPrice
             prefs[Keys.OVERVIEW_GRAPH_MODE] = overviewGraphMode.name
             prefs[Keys.DEFAULT_CHART_TIMEFRAME] = defaultChartTimeframe.name

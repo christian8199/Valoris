@@ -107,6 +107,8 @@ data class TransactionEntity(
     val nativeCurrency: String,
     val realizedPnlNative: Double? = null,
     val depositedToCash: Boolean = false,
+    val counterCurrency: String? = null,
+    val counterAmount: Double? = null,
     val timestampMillis: Long,
     val note: String = ""
 ) {
@@ -124,6 +126,8 @@ data class TransactionEntity(
         nativeCurrency = nativeCurrency,
         realizedPnlNative = realizedPnlNative,
         depositedToCash = depositedToCash,
+        counterCurrency = counterCurrency,
+        counterAmount = counterAmount,
         timestampMillis = timestampMillis,
         note = note
     )
@@ -143,8 +147,17 @@ data class TransactionEntity(
             nativeCurrency = tx.nativeCurrency.trim().uppercase(),
             realizedPnlNative = tx.realizedPnlNative,
             depositedToCash = tx.depositedToCash,
+            counterCurrency = tx.counterCurrency?.trim()?.uppercase(),
+            counterAmount = tx.counterAmount,
             timestampMillis = tx.timestampMillis,
             note = tx.note
         )
     }
 }
+
+@Entity(tableName = "historical_fx_rates")
+data class HistoricalFxEntity(
+    @PrimaryKey val currencyCode: String,
+    val pointsCsv: String,
+    val fetchedAt: Long
+)
