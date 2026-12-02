@@ -189,7 +189,15 @@ fun TrendAreaChart(
                 if (v < min) min = v
                 if (v > max) max = v
             }
-            val range = (max - min).takeIf { it > 1e-9 } ?: (abs(max).coerceAtLeast(1.0) * 0.05)
+            val rawSpan = max - min
+            val range = if (rawSpan > 1e-9) {
+                rawSpan
+            } else {
+                val halfSpread = abs(max).coerceAtLeast(1.0) * 0.05
+                min = max - halfSpread
+                max = max + halfSpread
+                halfSpread * 2.0
+            }
 
             val padTop = 8.dp.toPx()
             val padBottom = 8.dp.toPx()
@@ -284,8 +292,13 @@ fun InteractiveTotalMovementChart(
                 if (baseline < min) min = baseline
                 if (baseline > max) max = baseline
             }
-            val range = (max - min).takeIf { it > 1e-9 } ?: (abs(max).coerceAtLeast(1.0) * 0.05)
-            Triple(min, max, range)
+            val rawSpan = max - min
+            if (rawSpan > 1e-9) {
+                Triple(min, max, rawSpan)
+            } else {
+                val halfSpread = abs(max).coerceAtLeast(1.0) * 0.05
+                Triple(max - halfSpread, max + halfSpread, halfSpread * 2.0)
+            }
         }
     }
 
@@ -436,7 +449,6 @@ fun InteractiveTotalMovementChart(
                     .fillMaxSize()
                     .drawWithCache {
                         val dashEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f))
-                        val rangePath = Path()
                         val padTop = 12.dp.toPx()
                         val padBottom = 12.dp.toPx()
                         val usableHeight = (size.height - padTop - padBottom).coerceAtLeast(1f)
@@ -479,21 +491,18 @@ fun InteractiveTotalMovementChart(
                                 }
 
                                 if (rawMaxIdx > rawMinIdx) {
-                                    rangePath.reset()
-                                    rangePath.moveTo(startX, startY)
-                                    var prevX = startX
-                                    var prevY = startY
-                                    for (i in (rawMinIdx + 1)..rawMaxIdx) {
-                                        val currX = (i.toFloat() / denom) * size.width
-                                        val currNormY = ((points[i].value - minVal) / rangeVal).toFloat().coerceIn(0f, 1f)
-                                        val currY = padTop + usableHeight * (1f - currNormY)
-                                        val midX = (prevX + currX) * 0.5f
-                                        rangePath.cubicTo(midX, prevY, midX, currY, currX, currY)
-                                        prevX = currX
-                                        prevY = currY
+                                    val sliceLen = rawMaxIdx - rawMinIdx + 1
+                                    val segXs = FloatArray(sliceLen)
+                                    val segYs = FloatArray(sliceLen)
+                                    for (k in 0 until sliceLen) {
+                                        val ptIdx = rawMinIdx + k
+                                        segXs[k] = (ptIdx.toFloat() / denom) * size.width
+                                        val normY = ((points[ptIdx].value - minVal) / rangeVal).toFloat().coerceIn(0f, 1f)
+                                        segYs[k] = padTop + usableHeight * (1f - normY)
                                     }
+                                    val smoothSeg = buildSmoothPath(segXs, segYs, sliceLen)
                                     drawPath(
-                                        path = rangePath,
+                                        path = smoothSeg,
                                         color = rangeAccent,
                                         style = rangeLineStroke
                                     )

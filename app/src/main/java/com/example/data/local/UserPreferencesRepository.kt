@@ -33,6 +33,7 @@ data class UserPreferences(
     val overviewGraphMode: MovementGraphMode = MovementGraphMode.ASSET_VALUE,
     val defaultChartTimeframe: ChartTimeframe = ChartTimeframe.MONTH,
     val chartTimezoneMode: ChartTimezoneMode = ChartTimezoneMode.DEVICE_TIME,
+    val ignoreFxChangesInGraph: Boolean = false,
     val appLockEnabled: Boolean = false,
     val biometricUnlockEnabled: Boolean = true,
     val appLockPinHash: String = "",
@@ -60,6 +61,7 @@ class UserPreferencesRepository(context: Context) {
         val OVERVIEW_GRAPH_MODE = stringPreferencesKey("overview_graph_mode")
         val DEFAULT_CHART_TIMEFRAME = stringPreferencesKey("default_chart_timeframe")
         val CHART_TIMEZONE_MODE = stringPreferencesKey("chart_timezone_mode")
+        val IGNORE_FX_CHANGES_IN_GRAPH = booleanPreferencesKey("ignore_fx_changes_in_graph")
         val APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
         val BIOMETRIC_UNLOCK_ENABLED = booleanPreferencesKey("biometric_unlock_enabled")
         val APP_LOCK_PIN_HASH = stringPreferencesKey("app_lock_pin_hash")
@@ -87,6 +89,7 @@ class UserPreferencesRepository(context: Context) {
             overviewGraphMode = MovementGraphMode.fromName(prefs[Keys.OVERVIEW_GRAPH_MODE]),
             defaultChartTimeframe = ChartTimeframe.fromName(prefs[Keys.DEFAULT_CHART_TIMEFRAME]),
             chartTimezoneMode = ChartTimezoneMode.fromName(prefs[Keys.CHART_TIMEZONE_MODE]),
+            ignoreFxChangesInGraph = prefs[Keys.IGNORE_FX_CHANGES_IN_GRAPH] ?: false,
             appLockEnabled = lockRequested && pinHash.isNotBlank() && pinSalt.isNotBlank(),
             biometricUnlockEnabled = prefs[Keys.BIOMETRIC_UNLOCK_ENABLED] ?: true,
             appLockPinHash = pinHash,
@@ -175,6 +178,12 @@ class UserPreferencesRepository(context: Context) {
         }
     }
 
+    suspend fun setIgnoreFxChangesInGraph(ignore: Boolean) {
+        appContext.dataStore.edit { prefs ->
+            prefs[Keys.IGNORE_FX_CHANGES_IN_GRAPH] = ignore
+        }
+    }
+
     suspend fun enableAppLock(pin: String, biometricEnabled: Boolean) {
         val salt = AppLockSecurity.generateSaltHex()
         val hash = AppLockSecurity.hashPin(pin, salt)
@@ -243,7 +252,8 @@ class UserPreferencesRepository(context: Context) {
         showExtendedHoursPrice: Boolean,
         overviewGraphMode: MovementGraphMode = MovementGraphMode.ASSET_VALUE,
         defaultChartTimeframe: ChartTimeframe,
-        chartTimezoneMode: ChartTimezoneMode = ChartTimezoneMode.DEVICE_TIME
+        chartTimezoneMode: ChartTimezoneMode = ChartTimezoneMode.DEVICE_TIME,
+        ignoreFxChangesInGraph: Boolean = false
     ) {
         appContext.dataStore.edit { prefs ->
             prefs[Keys.DISPLAY_CURRENCY] = displayCurrency.code
@@ -257,6 +267,7 @@ class UserPreferencesRepository(context: Context) {
             prefs[Keys.OVERVIEW_GRAPH_MODE] = overviewGraphMode.name
             prefs[Keys.DEFAULT_CHART_TIMEFRAME] = defaultChartTimeframe.name
             prefs[Keys.CHART_TIMEZONE_MODE] = chartTimezoneMode.name
+            prefs[Keys.IGNORE_FX_CHANGES_IN_GRAPH] = ignoreFxChangesInGraph
             prefs[Keys.INITIAL_HISTORY_SEEDED] = true
         }
     }

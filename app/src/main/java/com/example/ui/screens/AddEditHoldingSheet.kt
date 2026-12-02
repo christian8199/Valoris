@@ -52,17 +52,21 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.data.repository.PortfolioRepository
 import com.example.domain.model.AssetClass
+import com.example.domain.model.HistoricalPoint
 import com.example.domain.model.Holding
 import com.example.domain.model.SearchSuggestion
 import com.example.domain.model.SupportedCurrency
 import com.example.domain.model.UnitType
 import com.example.domain.model.ValuedHolding
+import com.example.ui.theme.NumericTextStyles
 import com.example.util.CuratedAssets
 import com.example.util.CurrencyFormatter
 
 import androidx.compose.material3.Switch
 import androidx.compose.ui.text.font.FontWeight
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -73,8 +77,12 @@ fun AddEditHoldingSheet(
     isSearchingSymbol: Boolean,
     onSearchSymbolChange: (String) -> Unit,
     onAddBuyToExisting: (ValuedHolding) -> Unit,
-    onSave: (Holding, Boolean) -> Unit,
-    onDismiss: () -> Unit
+    onSave: (Holding, Boolean, Double?) -> Unit,
+    onDismiss: () -> Unit,
+    displayCurrency: SupportedCurrency = SupportedCurrency.IDR,
+    liveRatesPerUsd: Map<String, Double> = emptyMap(),
+    historicalFxRatesPerUsd: Map<String, List<HistoricalPoint>> = emptyMap(),
+    initialCustomFxRateToDisplay: Double? = null
 ) {
     BackHandler(onBack = onDismiss)
 
@@ -111,6 +119,36 @@ fun AddEditHoldingSheet(
     }
     var buyDateMillis by remember(existingHolding) {
         mutableStateOf(existingHolding?.buyDateMillis)
+    }
+    var customFxText by remember(existingHolding, displayCurrency, initialCustomFxRateToDisplay) {
+        mutableStateOf(
+            if (existingHolding != null &&
+                initialCustomFxRateToDisplay != null &&
+                initialCustomFxRateToDisplay > 0.0 &&
+                !existingHolding.nativeCurrency.equals(displayCurrency.code, ignoreCase = true)
+            ) {
+                val refDateSec = (existingHolding.buyDateMillis ?: System.currentTimeMillis()) / 1000L
+                val dateRates = PortfolioRepository.lookupRatesPerUsdAtTimestamp(
+                    timestampSec = refDateSec,
+                    historicalFxRatesPerUsd = historicalFxRatesPerUsd,
+                    liveRatesPerUsd = liveRatesPerUsd
+                )
+                val pair = CurrencyFormatter.resolveStrongerFxQuote(
+                    currencyA = existingHolding.nativeCurrency,
+                    currencyB = displayCurrency.code,
+                    ratesPerUsd = dateRates
+                )
+                CurrencyFormatter.formatStrongerRateInput(
+                    pair.fromDirectionalRate(
+                        fromCurrency = existingHolding.nativeCurrency,
+                        toCurrency = displayCurrency.code,
+                        directionalRate = initialCustomFxRateToDisplay
+                    )
+                )
+            } else {
+                ""
+            }
+        )
     }
     var showDatePicker by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
@@ -589,6 +627,77 @@ fun AddEditHoldingSheet(
                 }
             }
 
+            val effectiveBuyCurrency = nativeCurrency.trim()
+                .ifBlank { if (assetClass == AssetClass.CASH) "IDR" else "USD" }
+                .uppercase(Locale.US)
+            val isForeignToDisplay = !effectiveBuyCurrency.equals(displayCurrency.code, ignoreCase = true)
+            val dateRatesPerUsd = remember(buyDateMillis, liveRatesPerUsd, historicalFxRatesPerUsd, isForeignToDisplay) {
+                if (!isForeignToDisplay) emptyMap()
+                else PortfolioRepository.lookupRatesPerUsdAtTimestamp(
+                    timestampSec = (buyDateMillis ?: System.currentTimeMillis()) / 1000L,
+                    historicalFxRatesPerUsd = historicalFxRatesPerUsd,
+                    liveRatesPerUsd = liveRatesPerUsd
+                )
+            }
+            val quotePair = remember(effectiveBuyCurrency, displayCurrency.code, dateRatesPerUsd, isForeignToDisplay) {
+                if (!isForeignToDisplay) null
+                else CurrencyFormatter.resolveStrongerFxQuote(
+                    currencyA = effectiveBuyCurrency,
+                    currencyB = displayCurrency.code,
+                    ratesPerUsd = dateRatesPerUsd
+                )
+            }
+
+            if (isForeignToDisplay && quotePair != null) {
+                val enteredStrongerFx = customFxText.toDoubleOrNull()?.takeIf { it > 0.0 }
+                val effectiveNativeToDisplay = quotePair.toDirectionalRate(
+                    fromCurrency = effectiveBuyCurrency,
+                    toCurrency = displayCurrency.code,
+                    enteredRate = enteredStrongerFx ?: quotePair.defaultRate
+                )
+                val fxSourceTag = "Frankfurter (ECB)"
+                val qtyVal = quantityText.toDoubleOrNull() ?: 0.0
+                val unitCostVal = if (assetClass == AssetClass.CASH) 1.0 else (avgCostText.toDoubleOrNull() ?: 0.0)
+                val previewDisplayAmt = if (qtyVal > 0.0 && unitCostVal > 0.0) {
+                    qtyVal * unitCostVal * effectiveNativeToDisplay
+                } else null
+
+                OutlinedTextField(
+                    value = customFxText,
+                    onValueChange = { input ->
+                        if (input.isEmpty() || input.matches(CurrencyFormatter.DECIMAL_INPUT_REGEX)) {
+                            customFxText = input
+                        }
+                    },
+                    label = { Text("Buy FX Rate (1 ${quotePair.baseCurrency} = ? ${quotePair.quoteCurrency}, opt)") },
+                    placeholder = {
+                        Text("Auto $fxSourceTag: ${CurrencyFormatter.formatStrongerRateInput(quotePair.defaultRate)}")
+                    },
+                    trailingIcon = if (customFxText.isNotEmpty()) {
+                        {
+                            TextButton(onClick = { customFxText = "" }) {
+                                Text("Auto")
+                            }
+                        }
+                    } else null,
+                    supportingText = {
+                        val refText = "Auto $fxSourceTag: 1 ${quotePair.baseCurrency} = ${CurrencyFormatter.formatStrongerRateInput(quotePair.defaultRate)} ${quotePair.quoteCurrency}"
+                        val text = if (previewDisplayAmt != null) {
+                            val label = if (assetClass == AssetClass.CASH) "Value" else "Cost"
+                            "$label: ${CurrencyFormatter.formatAmount(previewDisplayAmt, displayCurrency.code)} · $refText"
+                        } else {
+                            refText
+                        }
+                        Text(text)
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("input_buy_fx_rate")
+                )
+            }
+
             if (!isEditing && assetClass != AssetClass.CASH) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -648,6 +757,15 @@ fun AddEditHoldingSheet(
                                 searchSuggestions.firstOrNull { it.symbol.equals(cleanSymbol, ignoreCase = true) }?.name
                                     ?: cleanSymbol
                             }
+                            val resolvedCustomFxToDisplay = if (isForeignToDisplay && quotePair != null) {
+                                customFxText.toDoubleOrNull()?.takeIf { it > 0.0 }?.let { entered ->
+                                    quotePair.toDirectionalRate(
+                                        fromCurrency = effectiveBuyCurrency,
+                                        toCurrency = displayCurrency.code,
+                                        enteredRate = entered
+                                    )
+                                }
+                            } else null
                             onSave(
                                 Holding(
                                     id = existingHolding?.id ?: 0L,
@@ -657,12 +775,13 @@ fun AddEditHoldingSheet(
                                     quantity = qty,
                                     unitType = unitType,
                                     averageCostPerUnit = avgCostText.toDoubleOrNull()?.takeIf { it > 0.0 },
-                                    nativeCurrency = nativeCurrency.trim().ifBlank { "USD" }.uppercase(),
+                                    nativeCurrency = effectiveBuyCurrency,
                                     manualPriceOverride = manualPriceText.toDoubleOrNull()?.takeIf { it > 0.0 },
                                     accountLabel = accountLabel.trim(),
                                     buyDateMillis = buyDateMillis
                                 ),
-                                deductFromCash
+                                deductFromCash,
+                                resolvedCustomFxToDisplay
                             )
                         }
                     }

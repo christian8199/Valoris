@@ -705,7 +705,8 @@ class PortfolioMathTest {
                 showPnlOnCards = true,
                 showExtendedHoursPrice = true,
                 overviewGraphMode = "PROFIT_LOSS",
-                defaultChartTimeframe = "YEAR"
+                defaultChartTimeframe = "YEAR",
+                ignoreFxChangesInGraph = true
             )
         )
 
@@ -722,6 +723,7 @@ class PortfolioMathTest {
         assertEquals("DARK", decoded.preferences?.themeMode)
         assertEquals("PROFIT_LOSS", decoded.preferences?.overviewGraphMode)
         assertEquals("YEAR", decoded.preferences?.defaultChartTimeframe)
+        assertEquals(true, decoded.preferences?.ignoreFxChangesInGraph)
 
         // Reject invalid payloads cleanly
         assertTrue(com.example.data.backup.PortfolioBackupCodec.decodeAndValidate("").isFailure)
@@ -1203,8 +1205,8 @@ class PortfolioMathTest {
         assertEquals(1_600_000.0, valued.unrealizedAssetGainDisplay!!, 0.01)
         assertEquals(1_000_000.0, valued.unrealizedFxGainDisplay!!, 0.01)
         assertEquals(
-            valued.unrealizedGainDisplay ?: 0.0,
-            (valued.unrealizedAssetGainDisplay ?: 0.0) + (valued.unrealizedFxGainDisplay ?: 0.0),
+            valued.unrealizedGainDisplay,
+            valued.unrealizedAssetGainDisplay + valued.unrealizedFxGainDisplay,
             0.01
         )
         assertEquals(10.0, valued.unrealizedAssetGainPercent!!, 0.001)
@@ -1423,4 +1425,492 @@ class PortfolioMathTest {
         assertEquals(false, com.example.data.repository.PortfolioRepository.isHistoricalFxLikelyInverted("SGD", 1.35))
         assertEquals(false, com.example.data.repository.PortfolioRepository.isHistoricalFxLikelyInverted("USD", 1.0))
     }
+
+    @Test
+    fun stronger_fx_quote_always_presents_larger_unit_first_and_converts_both_directions() {
+        val ratesPerUsd = mapOf("USD" to 1.0, "IDR" to 16_250.0, "EUR" to 0.92, "SGD" to 1.34)
+
+        // IDR -> USD should still quote 1 USD = 16250 IDR (no 0.000062 decimals)
+        val usdIdr = CurrencyFormatter.resolveStrongerFxQuote("IDR", "USD", ratesPerUsd)
+        assertEquals("USD", usdIdr.baseCurrency)
+        assertEquals("IDR", usdIdr.quoteCurrency)
+        assertEquals(16_250.0, usdIdr.defaultRate, 0.001)
+        assertEquals("16250", CurrencyFormatter.formatStrongerRateInput(usdIdr.defaultRate))
+        // Converting 16,250,000 IDR -> USD divides by 16,250
+        val idrToUsdFactor = usdIdr.toDirectionalRate("IDR", "USD", 16_250.0)
+        assertEquals(1_000.0, 16_250_000.0 * idrToUsdFactor, 0.001)
+        // Converting 1,000 USD -> IDR multiplies by 16,250
+        val usdToIdrFactor = usdIdr.toDirectionalRate("USD", "IDR", 16_250.0)
+        assertEquals(16_250_000.0, 1_000.0 * usdToIdrFactor, 0.001)
+
+        // EUR vs USD: EUR is stronger (0.92 < 1.0) => 1 EUR = ~1.087 USD
+        val eurUsd = CurrencyFormatter.resolveStrongerFxQuote("USD", "EUR", ratesPerUsd)
+        assertEquals("EUR", eurUsd.baseCurrency)
+        assertEquals("USD", eurUsd.quoteCurrency)
+        assertEquals(1.0 / 0.92, eurUsd.defaultRate, 0.0001)
+
+        // SGD vs IDR: SGD is stronger (1.34 < 16250) => 1 SGD = ~12126.87 IDR
+        val sgdIdr = CurrencyFormatter.resolveStrongerFxQuote("IDR", "SGD", ratesPerUsd)
+        assertEquals("SGD", sgdIdr.baseCurrency)
+        assertEquals("IDR", sgdIdr.quoteCurrency)
+        assertEquals(16_250.0 / 1.34, sgdIdr.defaultRate, 0.01)
+    }
+
+    @Test
+    fun custom_buy_fx_stored_in_counter_amount_overrides_historical_fx_cost_basis() {
+        val buyMs = 1_790_000_000_000L
+        val nowMs = buyMs + 10 * 86_400_000L
+
+        val liveRates = mapOf("USD" to 1.0, "IDR" to 16_500.0)
+        // Historical FX says 15,000, but user executed at custom FX 1 USD = 16,000 IDR
+        val historicalFx = mapOf(
+            "IDR" to listOf(
+                com.example.domain.model.HistoricalPoint(buyMs / 1000L, 15_000.0)
+            )
+        )
+
+        val holding = com.example.domain.model.Holding(
+            id = 55L,
+            symbol = "VOO",
+            name = "Vanguard S&P 500 ETF",
+            assetClass = com.example.domain.model.AssetClass.ETF,
+            quantity = 10.0,
+            unitType = UnitType.SHARES,
+            averageCostPerUnit = 100.0,
+            nativeCurrency = "USD",
+            buyDateMillis = buyMs,
+            updatedAt = nowMs
+        )
+        val cachedQuote = com.example.data.local.CachedQuoteEntity(
+            symbol = "VOO",
+            priceNative = 110.0,
+            previousCloseNative = 109.0,
+            currency = "USD",
+            dayChangePercent = 0.9,
+            marketState = "REGULAR",
+            displayName = "Vanguard S&P 500 ETF",
+            sparklineCsv = "",
+            fetchedAt = nowMs
+        )
+        val buyTx = com.example.data.local.TransactionEntity(
+            id = 99L,
+            holdingId = 55L,
+            symbol = "VOO",
+            assetName = "Vanguard S&P 500 ETF",
+            assetClass = "ETF",
+            type = "BUY",
+            quantity = 10.0,
+            unitType = "SHARES",
+            unitPriceNative = 100.0,
+            totalAmountNative = 1_000.0,
+            nativeCurrency = "USD",
+            counterCurrency = "IDR",
+            counterAmount = 1_000.0 * 16_000.0,
+            timestampMillis = buyMs
+        )
+
+        val valued = com.example.data.repository.PortfolioRepository.evaluateValuedHolding(
+            holding = holding,
+            cachedQuote = cachedQuote,
+            latestFxAt = nowMs,
+            displayCurrency = com.example.domain.model.SupportedCurrency.IDR,
+            showExtendedHoursPrice = false,
+            ratesPerUsd = liveRates,
+            nowMillis = nowMs,
+            holdingTransactions = listOf(buyTx),
+            historicalFxRatesPerUsd = historicalFx
+        )
+
+        assertEquals(16_000.0, valued.avgBuyFxRateToDisplay!!, 0.01)
+        // Value = 10 * 110 * 16,500 = 18,150,000; Cost = 10 * 100 * 16,000 = 16,000,000 => Gain = 2,150,000
+        assertEquals(2_150_000.0, valued.unrealizedGainDisplay!!, 0.01)
+        // FX gain = 1,000 * (16,500 - 16,000) = 500,000
+        assertEquals(500_000.0, valued.unrealizedFxGainDisplay!!, 0.01)
+    }
+
+    @Test
+    fun compute_dual_movement_timelines_ignores_fx_changes_when_enabled() {
+        val daySec = 86_400L
+        val b0 = 20_000L * daySec
+        val b1 = b0 + daySec
+        val b2 = b0 + 2 * daySec
+        val buckets = listOf(b0, b1, b2)
+
+        val txs = listOf(
+            com.example.domain.model.AssetTransaction(
+                id = 1L,
+                symbol = "VOO",
+                assetName = "Vanguard S&P 500 ETF",
+                assetClass = com.example.domain.model.AssetClass.ETF,
+                type = com.example.domain.model.TransactionType.BUY,
+                quantity = 10.0,
+                unitType = UnitType.SHARES,
+                unitPriceNative = 100.0,
+                totalAmountNative = 1000.0,
+                nativeCurrency = "USD",
+                counterCurrency = "IDR",
+                counterAmount = 15_000_000.0,
+                timestampMillis = b0 * 1000L
+            ),
+            com.example.domain.model.AssetTransaction(
+                id = 2L,
+                symbol = "CASH-USD",
+                assetName = "US Dollar",
+                assetClass = com.example.domain.model.AssetClass.CASH,
+                type = com.example.domain.model.TransactionType.BUY,
+                quantity = 500.0,
+                unitType = UnitType.CURRENCY_UNIT,
+                unitPriceNative = 1.0,
+                totalAmountNative = 500.0,
+                nativeCurrency = "USD",
+                counterCurrency = "IDR",
+                counterAmount = 7_500_000.0,
+                timestampMillis = b0 * 1000L
+            )
+        )
+        val history = mapOf(
+            "VOO" to listOf(
+                com.example.domain.model.HistoricalPoint(b0, 100.0),
+                com.example.domain.model.HistoricalPoint(b1, 110.0),
+                com.example.domain.model.HistoricalPoint(b2, 120.0)
+            )
+        )
+        val historicalFx = mapOf(
+            "IDR" to listOf(
+                com.example.domain.model.HistoricalPoint(b0, 15_000.0),
+                com.example.domain.model.HistoricalPoint(b1, 15_500.0),
+                com.example.domain.model.HistoricalPoint(b2, 16_000.0)
+            )
+        )
+        val liveRates = mapOf("USD" to 1.0, "IDR" to 16_000.0)
+
+        val result = com.example.data.repository.PortfolioRepository.computeDualMovementTimelines(
+            buckets = buckets,
+            bucketSeconds = daySec,
+            nowMillis = (b2 + daySec) * 1000L,
+            transactions = txs,
+            currentHoldings = emptyList(),
+            historicalPricesBySymbol = history,
+            cachedQuotePriceBySymbol = mapOf("VOO" to 120.0),
+            effectiveCurrencyBySymbol = mapOf("VOO" to "USD", "CASH-USD" to "USD"),
+            fxRates = liveRates,
+            displayCurrency = com.example.domain.model.SupportedCurrency.IDR,
+            respectBuyDates = true,
+            useMoneyWeightedReturn = true,
+            historicalFxRatesPerUsd = historicalFx,
+            ignoreFxChangesInGraph = true
+        )
+
+        // With FX changes ignored, every bucket uses constant live 16,000 IDR/USD:
+        // b0: ($1,000 + $500) * 16,000 = 24,000,000; P&L = 0
+        // b1: ($1,100 + $500) * 16,000 = 25,600,000; Asset P&L = 1,600,000, FX P&L = 0
+        // b2: ($1,200 + $500) * 16,000 = 27,200,000; Asset P&L = 3,200,000, FX P&L = 0
+        assertEquals(24_000_000.0, result.totalTimeline[0].value, 0.01)
+        assertEquals(25_600_000.0, result.totalTimeline[1].value, 0.01)
+        assertEquals(27_200_000.0, result.totalTimeline[2].value, 0.01)
+        assertEquals(0.0, result.latestFxPnlDisplay, 0.01)
+        assertEquals(3_200_000.0, result.latestAssetPnlDisplay, 0.01)
+        assertEquals(3_200_000.0, result.latestTotalReturnDisplay, 0.01)
+        result.pnlTimeline.forEach { pt ->
+            assertEquals(0.0, pt.fxPnlDisplay, 0.01)
+            assertEquals(pt.assetPnlDisplay, pt.totalReturnDisplay, 0.01)
+        }
+    }
+
+    @Test
+    fun frankfurter_parser_extracts_latest_and_daily_time_series_across_currencies() {
+        val allowed = setOf("USD", "IDR", "EUR", "SGD")
+        val latest = com.example.data.remote.FrankfurterLatestResponse(
+            amount = 1.0,
+            base = "USD",
+            date = "2026-12-02",
+            rates = mapOf("IDR" to 16_250.0, "EUR" to 0.94, "SGD" to 1.34)
+        )
+        val latestMap = com.example.data.remote.FrankfurterParser.extractLatestRatesPerUsd(latest, allowed)
+        assertEquals(1.0, latestMap["USD"]!!, 0.0001)
+        assertEquals(16_250.0, latestMap["IDR"]!!, 0.01)
+        assertEquals(0.94, latestMap["EUR"]!!, 0.0001)
+        assertEquals(1.34, latestMap["SGD"]!!, 0.0001)
+
+        val timeSeries = com.example.data.remote.FrankfurterTimeSeriesResponse(
+            amount = 1.0,
+            base = "USD",
+            start_date = "2026-11-27",
+            end_date = "2026-12-01",
+            rates = mapOf(
+                "2026-11-27" to mapOf("IDR" to 16_100.0, "EUR" to 0.92),
+                "2026-11-30" to mapOf("IDR" to 16_180.0, "EUR" to 0.93),
+                "2026-12-01" to mapOf("IDR" to 16_210.0, "EUR" to 0.935)
+            )
+        )
+        val extracted = com.example.data.remote.FrankfurterParser.extractHistoricalSeriesByCurrency(
+            response = timeSeries,
+            allowedCurrencies = allowed
+        ).toMutableMap()
+        com.example.data.remote.FrankfurterParser.mergeLatestIntoSeries(extracted, latest, allowed)
+
+        val idrSeries = extracted["IDR"]!!
+        assertEquals(4, idrSeries.size)
+        assertEquals(listOf(16_100.0, 16_180.0, 16_210.0, 16_250.0), idrSeries.values.toList())
+        assertEquals(4, extracted["EUR"]!!.size) // 3 series days + 1 merged latest = 4
+    }
+
+    @Test
+    fun frankfurter_five_day_timeline_interpolates_daily_fx_while_1d_stays_steady() {
+        val day = 86_400L
+        val nov27 = com.example.data.remote.FrankfurterParser.parseDateToEpochSec("2026-11-27")!!
+        val nov30 = com.example.data.remote.FrankfurterParser.parseDateToEpochSec("2026-11-30")!!
+        val dec01 = com.example.data.remote.FrankfurterParser.parseDateToEpochSec("2026-12-01")!!
+        val dec02 = com.example.data.remote.FrankfurterParser.parseDateToEpochSec("2026-12-02")!!
+        val frankfurterIdr = listOf(
+            com.example.domain.model.HistoricalPoint(nov27, 16_100.0),
+            com.example.domain.model.HistoricalPoint(nov30, 16_180.0),
+            com.example.domain.model.HistoricalPoint(dec01, 16_210.0),
+            com.example.domain.model.HistoricalPoint(dec02, 16_250.0)
+        )
+        val liveRates = mapOf("USD" to 1.0, "IDR" to 16_250.0)
+
+        val buyTx = com.example.domain.model.AssetTransaction(
+            id = 101L,
+            symbol = "CASH-USD",
+            assetName = "US Dollar Cash",
+            assetClass = com.example.domain.model.AssetClass.CASH,
+            type = com.example.domain.model.TransactionType.BUY,
+            quantity = 1_000.0,
+            unitType = UnitType.CURRENCY_UNIT,
+            unitPriceNative = 1.0,
+            totalAmountNative = 1_000.0,
+            nativeCurrency = "USD",
+            counterCurrency = "IDR",
+            counterAmount = 15_900_000.0,
+            timestampMillis = (nov27 - 10L * day) * 1000L
+        )
+
+        // 5D buckets spanning Nov 27..Dec 2 every 4 hours -> smooth daily interpolation
+        val buckets5d = (0..30).map { nov27 + it * (4L * 3600L) }
+        val timeline5d = com.example.data.repository.PortfolioRepository.computeDualMovementTimelines(
+            buckets = buckets5d,
+            bucketSeconds = 4L * 3600L,
+            nowMillis = dec02 * 1000L,
+            transactions = listOf(buyTx),
+            currentHoldings = emptyList(),
+            historicalPricesBySymbol = emptyMap(),
+            cachedQuotePriceBySymbol = emptyMap(),
+            effectiveCurrencyBySymbol = mapOf("CASH-USD" to "USD"),
+            fxRates = liveRates,
+            displayCurrency = com.example.domain.model.SupportedCurrency.IDR,
+            respectBuyDates = true,
+            historicalFxRatesPerUsd = mapOf("IDR" to frankfurterIdr),
+            ignoreFxChangesInGraph = false,
+            freezeIntradayFx = false
+        )
+        assertTrue(
+            "Expected 5D value to rise with daily Frankfurter interpolation",
+            timeline5d.totalTimeline.last().value > timeline5d.totalTimeline.first().value + 100_000.0
+        )
+        assertTrue(
+            "Expected weekend midpoint to be smoothly interpolated between Nov 27 and Nov 30",
+            timeline5d.totalTimeline[9].value in 16_100_000.0..16_180_000.0
+        )
+
+        // 1D buckets stay steady at live rate
+        val buckets1d = (0..24).map { dec02 - (24 - it) * 3600L }
+        val timeline1d = com.example.data.repository.PortfolioRepository.computeDualMovementTimelines(
+            buckets = buckets1d,
+            bucketSeconds = 3600L,
+            nowMillis = dec02 * 1000L,
+            transactions = listOf(buyTx),
+            currentHoldings = emptyList(),
+            historicalPricesBySymbol = emptyMap(),
+            cachedQuotePriceBySymbol = emptyMap(),
+            effectiveCurrencyBySymbol = mapOf("CASH-USD" to "USD"),
+            fxRates = liveRates,
+            displayCurrency = com.example.domain.model.SupportedCurrency.IDR,
+            respectBuyDates = true,
+            historicalFxRatesPerUsd = mapOf("IDR" to frankfurterIdr),
+            ignoreFxChangesInGraph = false,
+            freezeIntradayFx = true
+        )
+        assertEquals(timeline1d.totalTimeline.first().value, timeline1d.totalTimeline.last().value, 0.01)
+    }
+
+    @Test
+    fun fx_cross_rate_chart_timeline_interpolates_multiday_and_keeps_1d_steady() {
+        val nov27 = com.example.data.remote.FrankfurterParser.parseDateToEpochSec("2026-11-27")!!
+        val dec02 = com.example.data.remote.FrankfurterParser.parseDateToEpochSec("2026-12-02")!!
+        val histFx = mapOf(
+            "IDR" to listOf(
+                com.example.domain.model.HistoricalPoint(nov27, 16_000.0),
+                com.example.domain.model.HistoricalPoint(dec02, 16_250.0)
+            ),
+            "SGD" to listOf(
+                com.example.domain.model.HistoricalPoint(nov27, 1.35),
+                com.example.domain.model.HistoricalPoint(dec02, 1.34)
+            )
+        )
+        val liveRates = mapOf("USD" to 1.0, "IDR" to 16_250.0, "SGD" to 1.34)
+
+        val oneDay = com.example.data.repository.PortfolioRepository.buildFxCrossRateTimeline(
+            fromCurrency = "SGD",
+            toCurrency = "IDR",
+            timeframe = com.example.domain.model.ChartTimeframe.ONE_DAY,
+            historicalFxRatesPerUsd = histFx,
+            liveRatesPerUsd = liveRates,
+            nowMillis = dec02 * 1000L
+        )
+        assertEquals(oneDay.first().value, oneDay.last().value, 0.0001)
+        assertEquals(16_250.0 / 1.34, oneDay.last().value, 0.01)
+
+        val fiveDay = com.example.data.repository.PortfolioRepository.buildFxCrossRateTimeline(
+            fromCurrency = "SGD",
+            toCurrency = "IDR",
+            timeframe = com.example.domain.model.ChartTimeframe.FIVE_DAYS,
+            historicalFxRatesPerUsd = histFx,
+            liveRatesPerUsd = liveRates,
+            nowMillis = dec02 * 1000L
+        )
+        assertTrue(fiveDay.last().value > fiveDay.first().value)
+        val mid = fiveDay[fiveDay.size / 2].value
+        assertTrue("Expected smooth interpolated midpoint ($mid)", mid > fiveDay.first().value && mid < fiveDay.last().value)
+    }
+
+    @Test
+    fun indonesian_gold_selection_uses_buyback_price_across_brands_and_falls_back_cleanly() {
+        val pegadaianItems = listOf(
+            com.example.data.remote.LogamMuliaItem(
+                source = "pegadaian",
+                displayName = "Tabungan Emas Pegadaian",
+                materialType = "Pegadaian",
+                weight = 1.0,
+                currency = "IDR",
+                sellPrice = 1_620_000.0,
+                buybackPrice = 1_490_000.0
+            ),
+            com.example.data.remote.LogamMuliaItem(
+                source = "galeri24",
+                displayName = "Emas Galeri 24 1g",
+                materialType = "Galeri 24",
+                weight = 1.0,
+                currency = "IDR",
+                sellPrice = 1_610_000.0,
+                buybackPrice = 1_475_000.0
+            )
+        )
+        val pegadaianSelected = com.example.data.repository.PortfolioRepository.selectBestIndonesianGoldQuote(
+            symbol = "PEGADAIAN-GOLD",
+            items = pegadaianItems
+        )!!
+        assertTrue(pegadaianSelected.hasExplicitBuyback)
+        assertEquals(1_490_000.0, pegadaianSelected.buybackPricePerGram, 0.01)
+        assertEquals(1_620_000.0, pegadaianSelected.sellPricePerGram, 0.01)
+
+        // When a primary-tier row lacks buybackPrice, prefer an entry of the same brand with explicit buybackPrice
+        val antamMixed = listOf(
+            com.example.data.remote.LogamMuliaItem(
+                source = "anekalogam",
+                displayName = "Antam 1g",
+                materialType = "Antam",
+                weight = 1.0,
+                currency = "IDR",
+                sellPrice = 1_680_000.0,
+                buybackPrice = null
+            ),
+            com.example.data.remote.LogamMuliaItem(
+                source = "hargaemas",
+                displayName = "Emas Antam Logam Mulia 1g",
+                materialType = "Emas Antam",
+                weight = 1.0,
+                currency = "IDR",
+                sellPrice = 1_675_000.0,
+                buybackPrice = 1_530_000.0
+            )
+        )
+        val antamSelected = com.example.data.repository.PortfolioRepository.selectBestIndonesianGoldQuote(
+            symbol = "ANTAM-GOLD",
+            items = antamMixed
+        )!!
+        assertTrue(antamSelected.hasExplicitBuyback)
+        assertEquals(1_530_000.0, antamSelected.buybackPricePerGram, 0.01)
+
+        // Supports items where only buybackPrice is populated (sellPrice null/0) and normalizes by weight
+        val galeriBuybackOnly = listOf(
+            com.example.data.remote.LogamMuliaItem(
+                source = "galeri24",
+                displayName = "Galeri 24 2g",
+                materialType = "Galeri 24",
+                weight = 2.0,
+                currency = "IDR",
+                sellPrice = null,
+                buybackPrice = 2_980_000.0
+            )
+        )
+        val galeriSelected = com.example.data.repository.PortfolioRepository.selectBestIndonesianGoldQuote(
+            symbol = "GALERI24-GOLD",
+            items = galeriBuybackOnly
+        )!!
+        assertTrue(galeriSelected.hasExplicitBuyback)
+        assertEquals(1_490_000.0, galeriSelected.buybackPricePerGram, 0.01)
+
+        // Falls back to retail sellPrice only when no candidate provides buybackPrice
+        val ubsSellOnly = listOf(
+            com.example.data.remote.LogamMuliaItem(
+                source = "galeri24",
+                displayName = "UBS Gold 1g",
+                materialType = "UBS",
+                weight = 1.0,
+                currency = "IDR",
+                sellPrice = 1_640_000.0,
+                buybackPrice = null
+            )
+        )
+        val ubsSelected = com.example.data.repository.PortfolioRepository.selectBestIndonesianGoldQuote(
+            symbol = "UBS-GOLD",
+            items = ubsSellOnly
+        )!!
+        assertTrue(!ubsSelected.hasExplicitBuyback)
+        assertEquals(1_640_000.0, ubsSelected.buybackPricePerGram, 0.01)
+    }
+
+    @Test
+    fun pegadaian_gold_holding_valuates_current_value_and_pnl_from_buyback_quote() {
+        val now = 1_795_000_000_000L
+        val rates = mapOf("USD" to 1.0, "IDR" to 16_250.0)
+        val holding = com.example.domain.model.Holding(
+            id = 55L,
+            symbol = "PEGADAIAN-GOLD",
+            name = "Emas Pegadaian",
+            assetClass = com.example.domain.model.AssetClass.COMMODITY,
+            quantity = 10.0,
+            unitType = UnitType.GRAMS,
+            averageCostPerUnit = 1_400_000.0,
+            nativeCurrency = "IDR",
+            manualPriceOverride = null,
+            updatedAt = now
+        )
+        val cachedBuybackQuote = com.example.data.local.CachedQuoteEntity(
+            symbol = "PEGADAIAN-GOLD",
+            priceNative = 1_490_000.0,
+            previousCloseNative = 1_490_000.0,
+            currency = "IDR",
+            dayChangePercent = 0.0,
+            marketState = "REGULAR",
+            displayName = "Emas Pegadaian",
+            sparklineCsv = "1490000.0,1490000.0",
+            fetchedAt = now
+        )
+        val valued = com.example.data.repository.PortfolioRepository.evaluateValuedHolding(
+            holding = holding,
+            cachedQuote = cachedBuybackQuote,
+            latestFxAt = now,
+            displayCurrency = com.example.domain.model.SupportedCurrency.IDR,
+            showExtendedHoursPrice = false,
+            ratesPerUsd = rates,
+            nowMillis = now
+        )
+        assertEquals(1_490_000.0, valued.unitQuoteNative, 0.01)
+        assertEquals(14_900_000.0, valued.totalValueDisplay, 0.01)
+        assertEquals(900_000.0, valued.unrealizedGainDisplay!!, 0.01)
+        assertEquals((900_000.0 / 14_000_000.0) * 100.0, valued.unrealizedGainPercent!!, 0.01)
+    }
 }
+

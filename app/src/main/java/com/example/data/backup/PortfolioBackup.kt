@@ -190,7 +190,8 @@ data class BackupPreferences(
     val showExtendedHoursPrice: Boolean = false,
     val overviewGraphMode: String = MovementGraphMode.ASSET_VALUE.name,
     val defaultChartTimeframe: String = ChartTimeframe.MONTH.name,
-    val chartTimezoneMode: String = ChartTimezoneMode.DEVICE_TIME.name
+    val chartTimezoneMode: String = ChartTimezoneMode.DEVICE_TIME.name,
+    val ignoreFxChangesInGraph: Boolean = false
 ) {
     companion object {
         fun fromUserPreferences(prefs: UserPreferences): BackupPreferences = BackupPreferences(
@@ -204,7 +205,8 @@ data class BackupPreferences(
             showExtendedHoursPrice = prefs.showExtendedHoursPrice,
             overviewGraphMode = prefs.overviewGraphMode.name,
             defaultChartTimeframe = prefs.defaultChartTimeframe.name,
-            chartTimezoneMode = prefs.chartTimezoneMode.name
+            chartTimezoneMode = prefs.chartTimezoneMode.name,
+            ignoreFxChangesInGraph = prefs.ignoreFxChangesInGraph
         )
     }
 }

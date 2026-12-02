@@ -1,6 +1,5 @@
 package com.example.data.remote
 
-import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
 
 @JsonClass(generateAdapter = true)
@@ -81,18 +80,4 @@ data class YahooSearchQuote(
     val quoteType: String?,
     val exchange: String?,
     val exchDisp: String?
-)
-
-@JsonClass(generateAdapter = true)
-data class OpenErApiResponse(
-    val result: String?,
-    @Json(name = "base_code") val baseCode: String?,
-    val rates: Map<String, Double>?
-)
-
-@JsonClass(generateAdapter = true)
-data class FrankfurterResponse(
-    val base: String?,
-    val date: String?,
-    val rates: Map<String, Double>?
 )

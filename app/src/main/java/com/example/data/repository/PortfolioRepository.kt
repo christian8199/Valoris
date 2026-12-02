@@ -25,11 +25,12 @@ import com.example.data.local.TransactionEntity
 import com.example.data.local.UserPreferences
 import com.example.data.local.UserPreferencesRepository
 import com.example.data.local.ValorisDatabase
-import com.example.data.remote.FrankfurterFxService
+import com.example.data.remote.FrankfurterApiService
+import com.example.data.remote.FrankfurterParser
 import com.example.data.remote.LogamMuliaItem
 import com.example.data.remote.MarketApiService
 import com.example.data.remote.NetworkModule
-import com.example.data.remote.OpenErFxService
+import com.example.data.remote.YahooChartResponse
 import com.example.domain.model.AllocationSlice
 import com.example.domain.model.AssetClass
 import com.example.domain.model.AssetMovementSeries
@@ -124,16 +125,16 @@ class PortfolioRepository(
     private val transactionDao: TransactionDao,
     private val prefsRepo: UserPreferencesRepository,
     private val marketApi: MarketApiService,
-    private val openErApi: OpenErFxService,
-    private val frankfurterApi: FrankfurterFxService,
     private val database: ValorisDatabase? = null,
-    private val historicalFxDao: HistoricalFxDao? = null
+    private val historicalFxDao: HistoricalFxDao? = null,
+    private val frankfurterApi: FrankfurterApiService? = null
 ) {
 
     private data class HistoryCacheKey(
         val symbol: String,
         val timeframe: ChartTimeframe,
-        val usePrePost: Boolean
+        val usePrePost: Boolean,
+        val ignoreFxChanges: Boolean = false
     )
 
     private data class CachedHistoryEntry(
@@ -155,9 +156,14 @@ class PortfolioRepository(
         return buildMap {
             entities.forEach { entity ->
                 val cur = entity.currencyCode.uppercase(Locale.US)
+                val validPrefix = if (entity.pointsCsv.startsWith(HIST_FX_FRANKFURTER_PREFIX)) {
+                    HIST_FX_FRANKFURTER_PREFIX
+                } else {
+                    null
+                } ?: return@forEach
                 val parsed = historicalFxCache.getOrPut(entity.pointsCsv) {
                     if (historicalFxCache.size > 64) historicalFxCache.clear()
-                    val rawCsv = entity.pointsCsv.removePrefix(HIST_FX_OPEN_PREFIX)
+                    val rawCsv = entity.pointsCsv.removePrefix(validPrefix)
                     rawCsv.split(",").mapNotNull { token ->
                         val sep = token.indexOf(':')
                         if (sep <= 0) return@mapNotNull null
@@ -187,6 +193,12 @@ class PortfolioRepository(
     }
 
     val appLockConfigFlow = prefsRepo.appLockConfigFlow
+
+    val historicalFxRatesFlow: Flow<Map<String, List<HistoricalPoint>>> =
+        historicalFxDao?.observeAllRates()
+            ?.map { entities -> parseHistoricalFxMap(entities) }
+            ?.flowOn(Dispatchers.Default)
+            ?: flowOf(emptyMap())
 
     val transactionsFlow: Flow<List<AssetTransaction>> = transactionDao.observeAllTransactions()
         .map { entities -> entities.map { it.toDomain() } }
@@ -604,7 +616,8 @@ class PortfolioRepository(
             quoteEntities.maxOfOrNull { it.fetchedAt }
         ).maxOrNull()
 
-        val fxSource = fxEntities.firstOrNull()?.source ?: "Cached reference"
+        val latestFxSource = fxEntities.firstOrNull { it.source.isNotBlank() }?.source
+        val fxSource = latestFxSource ?: "Cached reference"
         val hasStale = valuedWithWeights.any {
             it.holding.assetClass != AssetClass.CASH &&
                 it.quoteStatus == QuoteStatus.CACHED &&
@@ -639,6 +652,7 @@ class PortfolioRepository(
             overviewGraphMode = prefs.overviewGraphMode,
             defaultChartTimeframe = prefs.defaultChartTimeframe,
             chartTimezoneMode = prefs.chartTimezoneMode,
+            ignoreFxChangesInGraph = prefs.ignoreFxChangesInGraph,
             appLockEnabled = prefs.appLockEnabled,
             biometricUnlockEnabled = prefs.biometricUnlockEnabled,
             totalValueDisplay = totalDisplay,
@@ -701,6 +715,9 @@ class PortfolioRepository(
         }
         if (fetchedQuotes.isNotEmpty()) {
             quoteDao.upsertQuotes(fetchedQuotes)
+            if (fetchedQuotes.any { CurrencyFormatter.isPerGramCommoditySymbol(it.symbol) }) {
+                historyCache.keys.removeAll { CurrencyFormatter.isPerGramCommoditySymbol(it.symbol) }
+            }
             // Auto-heal holdings that were saved with a truncated short name or only symbol
             val quotesBySymbol = fetchedQuotes.associateBy { it.symbol.uppercase(Locale.US) }
             val existingHoldings = holdingDao.getAllHoldingsOnce()
@@ -746,51 +763,49 @@ class PortfolioRepository(
     }
 
     private suspend fun fetchAndPersistFxRates(now: Long): Boolean {
-        // Primary: Open ER-API
-        val primaryRates = runCatching {
-            val response = openErApi.getLatestUsdRates()
-            if (response.result.equals("success", true) && !response.rates.isNullOrEmpty()) {
-                response.rates
-            } else null
-        }.getOrNull()
+        val api = frankfurterApi ?: return false
+        val targetCurrencies = SupportedCurrency.entries
+            .map { it.code.uppercase(Locale.US) }
+            .filter { it != "USD" }
+        val allowedSet = (targetCurrencies + "USD").toSet()
 
-        if (primaryRates != null) {
-            val entities = primaryRates.entries
-                .filter { it.value > 0.0 }
-                .map { (code, rate) ->
-                    FxRateEntity(
-                        currencyCode = code.uppercase(Locale.US),
-                        ratePerUsd = rate,
-                        source = "Open ExchangeRate-API",
-                        fetchedAt = now
+        val response = runCatching {
+            api.getLatestRates(
+                base = "USD",
+                symbols = targetCurrencies.joinToString(",")
+            )
+        }.getOrNull() ?: runCatching {
+            api.getLatestRates(base = "USD", symbols = null)
+        }.getOrNull() ?: return false
+
+        val ratesPerUsd = FrankfurterParser.extractLatestRatesPerUsd(response, allowedSet)
+        if (ratesPerUsd.isEmpty()) return false
+
+        val entities = buildList {
+            add(
+                FxRateEntity(
+                    currencyCode = "USD",
+                    ratePerUsd = 1.0,
+                    source = "Frankfurter (ECB)",
+                    fetchedAt = now
+                )
+            )
+            ratesPerUsd.forEach { (cur, rate) ->
+                if (cur != "USD" && rate.isFinite() && rate > 0.0) {
+                    add(
+                        FxRateEntity(
+                            currencyCode = cur,
+                            ratePerUsd = rate,
+                            source = "Frankfurter (ECB)",
+                            fetchedAt = now
+                        )
                     )
                 }
-            if (entities.isNotEmpty()) {
-                fxRateDao.upsertRates(entities)
-                return true
             }
         }
-
-        // Fallback: Frankfurter (ECB)
-        val fallbackRates = runCatching {
-            val response = frankfurterApi.getLatestRates("USD")
-            response.rates
-        }.getOrNull()
-
-        if (!fallbackRates.isNullOrEmpty()) {
-            val entities = buildList {
-                add(FxRateEntity("USD", 1.0, "Frankfurter (ECB)", now))
-                fallbackRates.forEach { (code, rate) ->
-                    if (rate > 0.0) {
-                        add(FxRateEntity(code.uppercase(Locale.US), rate, "Frankfurter (ECB)", now))
-                    }
-                }
-            }
-            fxRateDao.upsertRates(entities)
-            return true
-        }
-
-        return false
+        if (entities.size <= 1) return false
+        fxRateDao.upsertRates(entities)
+        return true
     }
 
     private suspend fun fetchAndPersistHistoricalFxRates(
@@ -799,6 +814,7 @@ class PortfolioRepository(
         force: Boolean = false
     ) {
         val dao = historicalFxDao ?: return
+        val api = frankfurterApi ?: return
         val existingByCur = dao.getAllRatesOnce().associateBy { it.currencyCode.uppercase(Locale.US) }
         val toFetch = currencies
             .map { it.trim().uppercase(Locale.US) }
@@ -808,66 +824,74 @@ class PortfolioRepository(
                 val lastExistingRate = existing?.pointsCsv
                     ?.substringAfterLast(':')
                     ?.toDoubleOrNull()
-                val needsFormatUpgrade = existing != null && !existing.pointsCsv.startsWith(HIST_FX_OPEN_PREFIX)
+                val pointCount = existing?.pointsCsv?.count { it == ':' } ?: 0
+                val latestPointTs = existing?.pointsCsv
+                    ?.substringAfterLast(',')
+                    ?.substringAfter('|')
+                    ?.substringBefore(':')
+                    ?.toLongOrNull()
+                val needsFormatUpgrade = existing != null && !existing.pointsCsv.startsWith(HIST_FX_FRANKFURTER_PREFIX)
                 val needsHeal = lastExistingRate != null && isHistoricalFxLikelyInverted(cur, lastExistingRate)
+                val isTooSparseOrStale = existing != null && (
+                    pointCount < 5 ||
+                        (latestPointTs != null && ((now / 1000L) - latestPointTs) > 5L * 86_400L && (now - existing.fetchedAt) > 60_000L)
+                    )
                 cur.isNotBlank() && cur != "USD" && (
                     force ||
                         existing == null ||
                         needsFormatUpgrade ||
                         needsHeal ||
+                        isTooSparseOrStale ||
                         (now - existing.fetchedAt) > 6L * 3600L * 1000L
                     )
             }
         if (toFetch.isEmpty()) return
 
-        suspend fun fetchDailyOpenSeries(fxSymbol: String, cur: String, range: String): Map<Long, Double> {
-            val resp = runCatching {
-                marketApi.getChartQuote(symbol = fxSymbol, range = range, interval = "1d", includePrePost = false)
-            }.getOrNull() ?: return emptyMap()
+        val allowedSet = toFetch.toSet()
+        val endDateIso = FrankfurterParser.formatUtcDate(now)
+        val fiveYearStartIso = FrankfurterParser.formatUtcDate(now - 5L * 365L * 86_400_000L)
+        val oneYearStartIso = FrankfurterParser.formatUtcDate(now - 365L * 86_400_000L)
 
-            val res = resp.chart?.result?.firstOrNull() ?: return emptyMap()
-            val quoteCurrency = res.meta?.currency?.trim()?.uppercase(Locale.US)
-            val invertFromUsdBase = quoteCurrency == "USD"
-            val tsList = res.timestamp.orEmpty()
-            val quoteIndicator = res.indicators?.quote?.firstOrNull()
-            val opens = quoteIndicator?.open.orEmpty()
-            val closes = quoteIndicator?.close.orEmpty()
-
-            val series = sortedMapOf<Long, Double>()
-            for (i in tsList.indices) {
-                val ts = tsList[i]
-                val dailyOpen = opens.getOrNull(i)?.takeIf { it.isFinite() && it > 0.0 }
-                    ?: closes.getOrNull(i)?.takeIf { it.isFinite() && it > 0.0 }
-                    ?: continue
-                val normalizedRate = if (invertFromUsdBase) (1.0 / dailyOpen) else dailyOpen
-                if (normalizedRate.isFinite() && normalizedRate > 0.0) {
-                    series[ts] = normalizedRate
-                }
+        val (seriesResp, latestResp) = coroutineScope {
+            val seriesDeferred = async {
+                runCatching {
+                    api.getTimeSeries(
+                        range = "$fiveYearStartIso..$endDateIso",
+                        base = "USD",
+                        symbols = null
+                    )
+                }.getOrNull() ?: runCatching {
+                    api.getTimeSeries(
+                        range = "$oneYearStartIso..$endDateIso",
+                        base = "USD",
+                        symbols = null
+                    )
+                }.getOrNull()
             }
-            if (series.isNotEmpty() && isHistoricalFxLikelyInverted(cur, series.values.last())) {
-                series.keys.toList().forEach { k ->
-                    series[k] = 1.0 / series.getValue(k)
-                }
+            val latestDeferred = async {
+                runCatching {
+                    api.getLatestRates(base = "USD", symbols = null)
+                }.getOrNull()
             }
-            return series
+            seriesDeferred.await() to latestDeferred.await()
         }
 
-        val fetched = coroutineScope {
-            toFetch.map { cur ->
-                async {
-                    val merged = fetchDailyOpenSeries("USD$cur=X", cur, "5y")
-                        .ifEmpty { fetchDailyOpenSeries("USD$cur=X", cur, "1y") }
-                        .ifEmpty { fetchDailyOpenSeries("$cur=X", cur, "5y") }
-                        .ifEmpty { fetchDailyOpenSeries("$cur=X", cur, "1y") }
-                    if (merged.isNotEmpty()) {
-                        val csv = HIST_FX_OPEN_PREFIX + merged.entries.joinToString(",") { "${it.key}:${it.value}" }
-                        HistoricalFxEntity(currencyCode = cur, pointsCsv = csv, fetchedAt = now)
-                    } else null
-                }
-            }.awaitAll().filterNotNull()
+        val parsedByCurrency = seriesResp
+            ?.let { FrankfurterParser.extractHistoricalSeriesByCurrency(it, allowedSet).toMutableMap() }
+            ?: linkedMapOf()
+        FrankfurterParser.mergeLatestIntoSeries(parsedByCurrency, latestResp, allowedSet)
+
+        val entities = parsedByCurrency.mapNotNull { (cur, series) ->
+            if (series.isEmpty()) return@mapNotNull null
+            val csv = HIST_FX_FRANKFURTER_PREFIX + series.entries.joinToString(",") { "${it.key}:${it.value}" }
+            HistoricalFxEntity(
+                currencyCode = cur,
+                pointsCsv = csv,
+                fetchedAt = now
+            )
         }
-        if (fetched.isNotEmpty()) {
-            dao.upsertRates(fetched)
+        if (entities.isNotEmpty()) {
+            dao.upsertRates(entities)
         }
     }
 
@@ -963,16 +987,26 @@ class PortfolioRepository(
             val api = NetworkModule.logamMuliaApiService
             val collectedItems = mutableListOf<LogamMuliaItem>()
 
+            fun needsExplicitBuybackQuote(): Boolean =
+                selectBestIndonesianGoldQuote(cleanSym, collectedItems)?.hasExplicitBuyback != true
+
             when {
                 cleanSym.startsWith("ANTAM") -> {
                     runCatching { api.getAnekaLogamPrices(refresh = false).data }.getOrNull()?.let {
                         collectedItems.addAll(it)
                     }
-                    runCatching { api.getGaleri24Prices(refresh = false).data }.getOrNull()?.let {
-                        collectedItems.addAll(it)
+                    if (needsExplicitBuybackQuote()) {
+                        runCatching { api.getGaleri24Prices(refresh = false).data }.getOrNull()?.let {
+                            collectedItems.addAll(it)
+                        }
                     }
-                    if (selectBestIndonesianGoldQuote(cleanSym, collectedItems) == null) {
+                    if (needsExplicitBuybackQuote()) {
                         runCatching { api.getHargaEmasComPrices(refresh = false).data }.getOrNull()?.let {
+                            collectedItems.addAll(it)
+                        }
+                    }
+                    if (needsExplicitBuybackQuote()) {
+                        runCatching { api.getPegadaianPrices(refresh = false).data }.getOrNull()?.let {
                             collectedItems.addAll(it)
                         }
                     }
@@ -981,8 +1015,13 @@ class PortfolioRepository(
                     runCatching { api.getGaleri24Prices(refresh = false).data }.getOrNull()?.let {
                         collectedItems.addAll(it)
                     }
-                    if (selectBestIndonesianGoldQuote(cleanSym, collectedItems) == null) {
+                    if (needsExplicitBuybackQuote()) {
                         runCatching { api.getHargaEmasComPrices(refresh = false).data }.getOrNull()?.let {
+                            collectedItems.addAll(it)
+                        }
+                    }
+                    if (needsExplicitBuybackQuote()) {
+                        runCatching { api.getPegadaianPrices(refresh = false).data }.getOrNull()?.let {
                             collectedItems.addAll(it)
                         }
                     }
@@ -991,13 +1030,13 @@ class PortfolioRepository(
                     runCatching { api.getPegadaianPrices(refresh = false).data }.getOrNull()?.let {
                         collectedItems.addAll(it)
                     }
-                    if (selectBestIndonesianGoldQuote(cleanSym, collectedItems) == null) {
-                        runCatching { api.getHargaEmasComPrices(refresh = false).data }.getOrNull()?.let {
+                    if (needsExplicitBuybackQuote()) {
+                        runCatching { api.getGaleri24Prices(refresh = false).data }.getOrNull()?.let {
                             collectedItems.addAll(it)
                         }
                     }
-                    if (selectBestIndonesianGoldQuote(cleanSym, collectedItems) == null) {
-                        runCatching { api.getGaleri24Prices(refresh = false).data }.getOrNull()?.let {
+                    if (needsExplicitBuybackQuote()) {
+                        runCatching { api.getHargaEmasComPrices(refresh = false).data }.getOrNull()?.let {
                             collectedItems.addAll(it)
                         }
                     }
@@ -1005,9 +1044,9 @@ class PortfolioRepository(
             }
 
             val selected = selectBestIndonesianGoldQuote(cleanSym, collectedItems)
-            var sellPricePerGram = selected?.sellPricePerGram ?: 0.0
+            var buybackPricePerGram = selected?.buybackPricePerGram ?: 0.0
 
-            if (sellPricePerGram < 500_000.0) {
+            if (buybackPricePerGram < 500_000.0) {
                 val goldQuote = fetchSingleQuote("GC=F", now)
                 val usdPerTroyOz = goldQuote?.priceNative ?: return@runCatching null
                 val fxMap = buildMap {
@@ -1016,7 +1055,7 @@ class PortfolioRepository(
                     put("USD", 1.0)
                 }
                 val usdToIdr = fxMap["IDR"] ?: CurrencyFormatter.defaultFallbackRatePerUsd("IDR")
-                sellPricePerGram = (usdPerTroyOz / CurrencyFormatter.GRAMS_PER_TROY_OZ) * usdToIdr
+                buybackPricePerGram = (usdPerTroyOz / CurrencyFormatter.GRAMS_PER_TROY_OZ) * usdToIdr
             }
 
             val friendlyName = when {
@@ -1029,14 +1068,14 @@ class PortfolioRepository(
 
             CachedQuoteEntity(
                 symbol = cleanSym,
-                priceNative = sellPricePerGram,
-                previousCloseNative = sellPricePerGram,
+                priceNative = buybackPricePerGram,
+                previousCloseNative = buybackPricePerGram,
                 extendedPriceNative = null,
                 dayChangePercent = 0.0,
                 currency = "IDR",
                 marketState = "REGULAR",
                 displayName = friendlyName,
-                sparklineCsv = "$sellPricePerGram,$sellPricePerGram",
+                sparklineCsv = "$buybackPricePerGram,$buybackPricePerGram",
                 fetchedAt = now
             )
         }.getOrNull()
@@ -1070,12 +1109,19 @@ class PortfolioRepository(
         symbol: String,
         timeframe: ChartTimeframe,
         includeExtendedHours: Boolean = false,
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        ignoreFxChangesInGraph: Boolean = false
     ): SymbolHistoryWithMeta = withContext(Dispatchers.IO) {
         val normalizedSym = symbol.trim().uppercase(Locale.US)
         val usePrePost = includeExtendedHours &&
             (timeframe == ChartTimeframe.ONE_DAY || timeframe == ChartTimeframe.FIVE_DAYS)
-        val cacheKey = HistoryCacheKey(normalizedSym, timeframe, usePrePost)
+        val isPerGramCommodity = CurrencyFormatter.isPerGramCommoditySymbol(normalizedSym)
+        val cacheKey = HistoryCacheKey(
+            symbol = normalizedSym,
+            timeframe = timeframe,
+            usePrePost = usePrePost,
+            ignoreFxChanges = if (isPerGramCommodity) ignoreFxChangesInGraph else false
+        )
         val now = System.currentTimeMillis()
         if (!forceRefresh) {
             historyCache[cacheKey]?.let { entry ->
@@ -1085,27 +1131,47 @@ class PortfolioRepository(
             }
         }
 
-        if (CurrencyFormatter.isPerGramCommoditySymbol(normalizedSym)) {
+        if (isPerGramCommodity) {
+            val freezeGoldFx = ignoreFxChangesInGraph || timeframe == ChartTimeframe.ONE_DAY
             val synthesized = coroutineScope {
-                val goldDeferred = async { fetchSymbolHistoryWithMeta("GC=F", timeframe, false, forceRefresh) }
-                val idrDeferred = async { fetchSymbolHistoryWithMeta("IDR=X", timeframe, false, forceRefresh) }
+                val goldDeferred = async { fetchSymbolHistoryWithMeta("GC=F", timeframe, false, forceRefresh, false) }
+                if (!freezeGoldFx) {
+                    fetchAndPersistHistoricalFxRates(listOf("IDR"), now, force = forceRefresh)
+                }
                 val cachedLivePrice = quoteDao.getAllQuotesOnce()
                     .firstOrNull { it.symbol.equals(normalizedSym, ignoreCase = true) }
                     ?.priceNative
-                val liveAnchor = cachedLivePrice ?: fetchPegadaianGoldQuote(normalizedSym, now)?.priceNative
+                val refreshedGoldQuote = if (forceRefresh || cachedLivePrice == null) {
+                    fetchPegadaianGoldQuote(normalizedSym, now)?.also {
+                        quoteDao.upsertQuotes(listOf(it))
+                    }
+                } else null
+                val liveAnchor = refreshedGoldQuote?.priceNative ?: cachedLivePrice
 
                 val goldPts = goldDeferred.await().points
-                val idrPts = idrDeferred.await().points
                 val fallbackIdr = fxRateDao.getAllRatesOnce()
                     .firstOrNull { it.currencyCode.equals("IDR", ignoreCase = true) }
                     ?.ratePerUsd
                     ?: CurrencyFormatter.defaultFallbackRatePerUsd("IDR")
+                val histIdrMap = if (freezeGoldFx) {
+                    emptyMap()
+                } else {
+                    parseHistoricalFxMap(historicalFxDao?.getAllRatesOnce().orEmpty())
+                }
+                val fallbackMap = mapOf("USD" to 1.0, "IDR" to fallbackIdr)
+                val nowSec = now / 1000L
 
                 val rawSynthetic = goldPts.map { pt ->
-                    val usdToIdr = if (idrPts.isNotEmpty()) {
-                        findLatestPriceAtOrBefore(idrPts, pt.timestampSec) ?: fallbackIdr
-                    } else {
+                    val usdToIdr = if (freezeGoldFx || histIdrMap.isEmpty()) {
                         fallbackIdr
+                    } else {
+                        lookupHistoricalRatePerUsd(
+                            currencyCode = "IDR",
+                            timestampSec = pt.timestampSec,
+                            historicalFxRatesPerUsd = histIdrMap,
+                            fallbackRatesPerUsd = fallbackMap,
+                            nowSec = nowSec
+                        )
                     }
                     val idrPerGram = (pt.value / CurrencyFormatter.GRAMS_PER_TROY_OZ) * usdToIdr
                     HistoricalPoint(timestampSec = pt.timestampSec, value = idrPerGram)
@@ -1227,6 +1293,7 @@ class PortfolioRepository(
         displayCurrency: SupportedCurrency,
         includeExtendedHours: Boolean = false,
         useMoneyWeightedReturn: Boolean = true,
+        ignoreFxChangesInGraph: Boolean = false,
         forceRefresh: Boolean = false
     ): PortfolioMovementData = withContext(Dispatchers.IO) {
         ensureInitialTransactionsSeeded()
@@ -1238,6 +1305,7 @@ class PortfolioRepository(
                 graphMode = graphMode,
                 respectBuyDates = respectBuyDates,
                 useMoneyWeightedReturn = useMoneyWeightedReturn,
+                ignoreFxChangesInGraph = ignoreFxChangesInGraph,
                 hasAnyBuyDates = false,
                 isLoading = false
             )
@@ -1251,17 +1319,21 @@ class PortfolioRepository(
             put("USD", 1.0)
         }
 
-        val currenciesForHistFx = buildSet {
-            add(displayCurrency.code)
-            holdings.forEach { add(it.nativeCurrency.trim().uppercase(Locale.US)) }
-            transactions.forEach {
-                add(it.nativeCurrency.trim().uppercase(Locale.US))
-                it.counterCurrency?.trim()?.uppercase(Locale.US)?.takeIf { c -> c.isNotEmpty() }?.let { c -> add(c) }
-            }
-        }.filter { it.isNotBlank() && !it.equals("USD", ignoreCase = true) }
+        val historicalFxRatesPerUsd = if (ignoreFxChangesInGraph) {
+            emptyMap()
+        } else {
+            val currenciesForHistFx = buildSet {
+                add(displayCurrency.code)
+                holdings.forEach { add(it.nativeCurrency.trim().uppercase(Locale.US)) }
+                transactions.forEach {
+                    add(it.nativeCurrency.trim().uppercase(Locale.US))
+                    it.counterCurrency?.trim()?.uppercase(Locale.US)?.takeIf { c -> c.isNotEmpty() }?.let { c -> add(c) }
+                }
+            }.filter { it.isNotBlank() && !it.equals("USD", ignoreCase = true) }
 
-        fetchAndPersistHistoricalFxRates(currenciesForHistFx, System.currentTimeMillis(), force = forceRefresh)
-        val historicalFxRatesPerUsd = parseHistoricalFxMap(historicalFxDao?.getAllRatesOnce().orEmpty())
+            fetchAndPersistHistoricalFxRates(currenciesForHistFx, System.currentTimeMillis(), force = forceRefresh)
+            parseHistoricalFxMap(historicalFxDao?.getAllRatesOnce().orEmpty())
+        }
 
         val holdingMarketSymbols = holdings
             .filter { it.assetClass != AssetClass.CASH && it.manualPriceOverride == null }
@@ -1280,7 +1352,13 @@ class PortfolioRepository(
         val symbolHistoriesMeta: Map<String, SymbolHistoryWithMeta> = coroutineScope {
             marketSymbols.map { sym ->
                 async {
-                    sym to fetchSymbolHistoryWithMeta(sym, timeframe, includeExtendedHours, forceRefresh)
+                    sym to fetchSymbolHistoryWithMeta(
+                        symbol = sym,
+                        timeframe = timeframe,
+                        includeExtendedHours = includeExtendedHours,
+                        forceRefresh = forceRefresh,
+                        ignoreFxChangesInGraph = false
+                    )
                 }
             }.awaitAll().toMap()
         }
@@ -1296,24 +1374,52 @@ class PortfolioRepository(
         val nowMillis = System.currentTimeMillis()
         val nowSec = nowMillis / 1000L
 
-        val normalizedBySymbol: Map<String, List<HistoricalPoint>> = symbolHistories.mapValues { (sym, pts) ->
-            val grouped = pts.groupBy { pt ->
-                if (timeframe == ChartTimeframe.ALL) {
-                    monthStartEpochSec(pt.timestampSec)
-                } else {
-                    (pt.timestampSec / bucketSeconds) * bucketSeconds
+        fun bucketNormalize(ptsBySym: Map<String, List<HistoricalPoint>>): Map<String, List<HistoricalPoint>> =
+            ptsBySym.mapValues { (sym, pts) ->
+                val grouped = pts.groupBy { pt ->
+                    if (timeframe == ChartTimeframe.ALL) {
+                        monthStartEpochSec(pt.timestampSec)
+                    } else {
+                        (pt.timestampSec / bucketSeconds) * bucketSeconds
+                    }
                 }
+                    .toSortedMap()
+                    .map { (bucketTs, group) -> HistoricalPoint(bucketTs, group.last().value) }
+                    .toMutableList()
+                val holdingClass = holdings.firstOrNull { it.symbol.equals(sym, ignoreCase = true) }?.assetClass
+                val liveQuote = resolveEffectiveQuotePrice(quotesMap[sym], includeExtendedHours, holdingClass)
+                val lastCandleTs = grouped.lastOrNull()?.timestampSec
+                if (liveQuote != null && liveQuote > 0.0 && lastCandleTs != null && (lastCandleTs + bucketSeconds) < nowSec) {
+                    grouped.add(HistoricalPoint(nowSec, liveQuote))
+                }
+                grouped
             }
-                .toSortedMap()
-                .map { (bucketTs, group) -> HistoricalPoint(bucketTs, group.last().value) }
-                .toMutableList()
-            val holdingClass = holdings.firstOrNull { it.symbol.equals(sym, ignoreCase = true) }?.assetClass
-            val liveQuote = resolveEffectiveQuotePrice(quotesMap[sym], includeExtendedHours, holdingClass)
-            val lastCandleTs = grouped.lastOrNull()?.timestampSec
-            if (liveQuote != null && liveQuote > 0.0 && lastCandleTs != null && (lastCandleTs + bucketSeconds) < nowSec) {
-                grouped.add(HistoricalPoint(nowSec, liveQuote))
+
+        val normalizedBySymbol: Map<String, List<HistoricalPoint>> = bucketNormalize(symbolHistories)
+
+        val portfolioReplayHistoriesBySymbol: Map<String, List<HistoricalPoint>> = if (!ignoreFxChangesInGraph) {
+            normalizedBySymbol
+        } else {
+            val fixedFxPerGram = coroutineScope {
+                marketSymbols
+                    .filter { CurrencyFormatter.isPerGramCommoditySymbol(it) }
+                    .map { sym ->
+                        async {
+                            sym to fetchSymbolHistoryWithMeta(
+                                symbol = sym,
+                                timeframe = timeframe,
+                                includeExtendedHours = includeExtendedHours,
+                                forceRefresh = false,
+                                ignoreFxChangesInGraph = true
+                            ).points
+                        }
+                    }.awaitAll().toMap()
             }
-            grouped
+            if (fixedFxPerGram.isEmpty()) {
+                normalizedBySymbol
+            } else {
+                normalizedBySymbol + bucketNormalize(fixedFxPerGram)
+            }
         }
 
         val rawBuckets = normalizedBySymbol.values
@@ -1448,7 +1554,7 @@ class PortfolioRepository(
             nowMillis = nowMillis,
             transactions = transactions,
             currentHoldings = holdings,
-            historicalPricesBySymbol = normalizedBySymbol,
+            historicalPricesBySymbol = portfolioReplayHistoriesBySymbol,
             cachedQuotePriceBySymbol = remotePriceMap,
             effectiveCurrencyBySymbol = effectiveCurrencyMap,
             fxRates = fxRates,
@@ -1456,7 +1562,9 @@ class PortfolioRepository(
             respectBuyDates = respectBuyDates,
             manualOverrideBySymbol = manualPriceMap,
             useMoneyWeightedReturn = useMoneyWeightedReturn,
-            historicalFxRatesPerUsd = historicalFxRatesPerUsd
+            historicalFxRatesPerUsd = historicalFxRatesPerUsd,
+            ignoreFxChangesInGraph = ignoreFxChangesInGraph,
+            freezeIntradayFx = (timeframe == ChartTimeframe.ONE_DAY)
         )
 
         val portfolioExtendedOverlay = buildPortfolioExtendedHoursOverlay(
@@ -1489,6 +1597,7 @@ class PortfolioRepository(
             graphMode = graphMode,
             respectBuyDates = respectBuyDates,
             useMoneyWeightedReturn = useMoneyWeightedReturn,
+            ignoreFxChangesInGraph = ignoreFxChangesInGraph,
             hasAnyBuyDates = hasAnyBuyDates,
             totalTimeline = replay.totalTimeline,
             pnlTimeline = replay.pnlTimeline,
@@ -1597,15 +1706,23 @@ class PortfolioRepository(
             }
     }
 
-    suspend fun saveHolding(holding: Holding, deductFromCash: Boolean = false): Unit = withContext(Dispatchers.IO) {
+    suspend fun saveHolding(
+        holding: Holding,
+        deductFromCash: Boolean = false,
+        customFxRateToDisplay: Double? = null
+    ): Unit = withContext(Dispatchers.IO) {
         ensureInitialTransactionsSeeded()
         val now = System.currentTimeMillis()
+        val displayCode = prefsRepo.getCurrentPreferences().displayCurrency.code
         val normalized = holding.copy(
             symbol = holding.symbol.trim().uppercase(Locale.US),
             name = holding.name.trim().ifBlank { holding.symbol.trim().uppercase(Locale.US) },
             nativeCurrency = holding.nativeCurrency.trim().uppercase(Locale.US),
             updatedAt = now
         )
+        val validCustomFx = customFxRateToDisplay?.takeIf {
+            it.isFinite() && it > 0.0 && !normalized.nativeCurrency.equals(displayCode, ignoreCase = true)
+        }
         val isNewHolding = normalized.id == 0L
         val (effectiveHoldingId, createdTxId) = runInTransaction {
             val previous = if (!isNewHolding) holdingDao.getHoldingById(normalized.id) else null
@@ -1617,6 +1734,8 @@ class PortfolioRepository(
             if (isNewHolding) {
                 val unitPrice = if (isCash) 1.0 else (normalized.averageCostPerUnit ?: 0.0)
                 val totalAmt = if (isCash) normalized.quantity else normalized.quantity * unitPrice
+                val customCounterCurrency = if (validCustomFx != null && totalAmt > 0.0) displayCode else null
+                val customCounterAmount = if (validCustomFx != null && totalAmt > 0.0) totalAmt * validCustomFx else null
 
                 if (!isCash && deductFromCash && totalAmt > 0.0) {
                     val cashHolding = holdingDao.findCashHoldingByCurrency(normalized.nativeCurrency)
@@ -1659,6 +1778,8 @@ class PortfolioRepository(
                         nativeCurrency = normalized.nativeCurrency,
                         realizedPnlNative = null,
                         depositedToCash = false,
+                        counterCurrency = customCounterCurrency,
+                        counterAmount = customCounterAmount,
                         timestampMillis = normalized.buyDateMillis ?: now,
                         note = if (isCash) "Initial cash deposit" else "Initial position"
                     )
@@ -1668,6 +1789,9 @@ class PortfolioRepository(
                 val unitPrice = if (isCash) 1.0 else (normalized.averageCostPerUnit ?: 0.0)
                 if (existingTxs.size == 1 && existingTxs.first().type == TransactionType.BUY.name) {
                     val single = existingTxs.first()
+                    val totalAmt = if (isCash) normalized.quantity else normalized.quantity * unitPrice
+                    val customCounterCurrency = if (validCustomFx != null && totalAmt > 0.0) displayCode else null
+                    val customCounterAmount = if (validCustomFx != null && totalAmt > 0.0) totalAmt * validCustomFx else null
                     transactionDao.insertTransaction(
                         single.copy(
                             symbol = normalized.symbol,
@@ -1676,8 +1800,10 @@ class PortfolioRepository(
                             quantity = normalized.quantity,
                             unitType = normalized.unitType.name,
                             unitPriceNative = unitPrice,
-                            totalAmountNative = if (isCash) normalized.quantity else normalized.quantity * unitPrice,
+                            totalAmountNative = totalAmt,
                             nativeCurrency = normalized.nativeCurrency,
+                            counterCurrency = customCounterCurrency,
+                            counterAmount = customCounterAmount,
                             timestampMillis = normalized.buyDateMillis ?: single.timestampMillis
                         )
                     )
@@ -1686,6 +1812,9 @@ class PortfolioRepository(
                     if (abs(qtyDelta) > 1e-8) {
                         val txType = if (qtyDelta > 0.0) TransactionType.BUY else TransactionType.SELL
                         val absDelta = abs(qtyDelta)
+                        val deltaAmt = if (isCash) absDelta else absDelta * unitPrice
+                        val customCounterCurrency = if (txType == TransactionType.BUY && validCustomFx != null && deltaAmt > 0.0) displayCode else null
+                        val customCounterAmount = if (txType == TransactionType.BUY && validCustomFx != null && deltaAmt > 0.0) deltaAmt * validCustomFx else null
                         transactionDao.insertTransaction(
                             TransactionEntity(
                                 holdingId = resolvedId,
@@ -1696,10 +1825,12 @@ class PortfolioRepository(
                                 quantity = absDelta,
                                 unitType = normalized.unitType.name,
                                 unitPriceNative = unitPrice,
-                                totalAmountNative = if (isCash) absDelta else absDelta * unitPrice,
+                                totalAmountNative = deltaAmt,
                                 nativeCurrency = normalized.nativeCurrency,
                                 realizedPnlNative = null,
                                 depositedToCash = false,
+                                counterCurrency = customCounterCurrency,
+                                counterAmount = customCounterAmount,
                                 timestampMillis = now,
                                 note = "Position adjustment"
                             )
@@ -1712,7 +1843,6 @@ class PortfolioRepository(
 
         val needsFxRefresh = (now - lastFxFetchMs) > 5 * 60 * 1000L
         var fetchedQuoteToApply: CachedQuoteEntity? = null
-        val displayCode = prefsRepo.getCurrentPreferences().displayCurrency.code
         val histFxCurrencies = listOf(normalized.nativeCurrency, displayCode)
             .filter { it.isNotBlank() && !it.equals("USD", ignoreCase = true) }
         if (normalized.assetClass != AssetClass.CASH && normalized.manualPriceOverride == null) {
@@ -1789,9 +1919,11 @@ class PortfolioRepository(
         addedQuantity: Double,
         buyPricePerUnit: Double?,
         buyDateMillis: Long?,
-        deductFromCash: Boolean = false
+        deductFromCash: Boolean = false,
+        customFxRateToDisplay: Double? = null
     ): Unit = withContext(Dispatchers.IO) {
         ensureInitialTransactionsSeeded()
+        val displayCode = prefsRepo.getCurrentPreferences().displayCurrency.code
         runInTransaction {
             val existing = holdingDao.getHoldingById(holdingId) ?: return@runInTransaction
             val newQuantity = existing.quantity + addedQuantity
@@ -1821,6 +1953,11 @@ class PortfolioRepository(
 
             val unitPrice = if (isCash) 1.0 else (buyPricePerUnit ?: existing.averageCostPerUnit ?: 0.0)
             val totalAmt = if (isCash) addedQuantity else addedQuantity * unitPrice
+            val validCustomFx = customFxRateToDisplay?.takeIf {
+                it.isFinite() && it > 0.0 && !existing.nativeCurrency.equals(displayCode, ignoreCase = true)
+            }
+            val customCounterCurrency = if (validCustomFx != null && totalAmt > 0.0) displayCode else null
+            val customCounterAmount = if (validCustomFx != null && totalAmt > 0.0) totalAmt * validCustomFx else null
 
             if (!isCash && deductFromCash && totalAmt > 0.0) {
                 val cashHolding = holdingDao.findCashHoldingByCurrency(existing.nativeCurrency)
@@ -1863,6 +2000,8 @@ class PortfolioRepository(
                     nativeCurrency = existing.nativeCurrency,
                     realizedPnlNative = null,
                     depositedToCash = false,
+                    counterCurrency = customCounterCurrency,
+                    counterAmount = customCounterAmount,
                     timestampMillis = tradeTimestamp,
                     note = if (isCash) "Cash deposit" else "Buy lot"
                 )
@@ -1956,6 +2095,11 @@ class PortfolioRepository(
                     note = "Converted $fromAmount $fromCurKey -> ${CurrencyFormatter.formatTwoDecimals(toAmount)} $toCurKey${if (note.isNotBlank()) " · $note" else ""}".trim()
                 )
             )
+            val rateSummary = if (fxRate < 1.0 && fxRate > 0.0) {
+                "1 $toCurKey = ${CurrencyFormatter.formatStrongerRateInput(1.0 / fxRate)} $fromCurKey"
+            } else {
+                "1 $fromCurKey = ${CurrencyFormatter.formatStrongerRateInput(fxRate)} $toCurKey"
+            }
             transactionDao.insertTransaction(
                 TransactionEntity(
                     holdingId = toHoldingId,
@@ -1973,7 +2117,7 @@ class PortfolioRepository(
                     counterCurrency = fromCurKey,
                     counterAmount = fromAmount,
                     timestampMillis = now,
-                    note = "Converted from $fromAmount $fromCurKey @ $fxRate${if (note.isNotBlank()) " · $note" else ""}".trim()
+                    note = "Converted from $fromAmount $fromCurKey @ $rateSummary${if (note.isNotBlank()) " · $note" else ""}".trim()
                 )
             )
             recordSnapshotIfNeeded(System.currentTimeMillis(), force = true)
@@ -2289,6 +2433,10 @@ class PortfolioRepository(
         prefsRepo.setChartTimezoneMode(mode)
     }
 
+    suspend fun setIgnoreFxChangesInGraph(ignore: Boolean) {
+        prefsRepo.setIgnoreFxChangesInGraph(ignore)
+    }
+
     suspend fun enableAppLock(pin: String, biometricEnabled: Boolean) {
         prefsRepo.enableAppLock(pin, biometricEnabled)
     }
@@ -2406,7 +2554,8 @@ class PortfolioRepository(
                 showExtendedHoursPrice = prefs.showExtendedHoursPrice,
                 overviewGraphMode = MovementGraphMode.fromName(prefs.overviewGraphMode),
                 defaultChartTimeframe = ChartTimeframe.fromName(prefs.defaultChartTimeframe),
-                chartTimezoneMode = ChartTimezoneMode.fromName(prefs.chartTimezoneMode)
+                chartTimezoneMode = ChartTimezoneMode.fromName(prefs.chartTimezoneMode),
+                ignoreFxChangesInGraph = prefs.ignoreFxChangesInGraph
             )
         } else {
             prefsRepo.markInitialHistorySeeded()
@@ -2499,7 +2648,7 @@ class PortfolioRepository(
 
     companion object {
         private const val HISTORY_CACHE_TTL_MS = 120_000L
-        private const val HIST_FX_OPEN_PREFIX = "v2_open|"
+        private const val HIST_FX_FRANKFURTER_PREFIX = "v7_frankfurter|"
 
         @Volatile
         private var INSTANCE: PortfolioRepository? = null
@@ -2518,10 +2667,9 @@ class PortfolioRepository(
                         transactionDao = db.transactionDao(),
                         prefsRepo = prefs,
                         marketApi = NetworkModule.marketApiService,
-                        openErApi = NetworkModule.openErFxService,
-                        frankfurterApi = NetworkModule.frankfurterFxService,
                         database = db,
-                        historicalFxDao = db.historicalFxDao()
+                        historicalFxDao = db.historicalFxDao(),
+                        frankfurterApi = NetworkModule.frankfurterApiService
                     ).also { INSTANCE = it }
                 }
             }
@@ -3081,8 +3229,11 @@ class PortfolioRepository(
             respectBuyDates: Boolean,
             manualOverrideBySymbol: Map<String, Double> = emptyMap(),
             useMoneyWeightedReturn: Boolean = true,
-            historicalFxRatesPerUsd: Map<String, List<HistoricalPoint>> = emptyMap()
+            historicalFxRatesPerUsd: Map<String, List<HistoricalPoint>> = emptyMap(),
+            ignoreFxChangesInGraph: Boolean = false,
+            freezeIntradayFx: Boolean = false
         ): DualTimelineResult {
+            val effectiveHistoricalFx = if (ignoreFxChangesInGraph) emptyMap() else historicalFxRatesPerUsd
             if (buckets.isEmpty()) {
                 return DualTimelineResult(
                     totalTimeline = emptyList(),
@@ -3114,6 +3265,24 @@ class PortfolioRepository(
                     return CurrencyFormatter.unitQuotePerEnteredUnit(assetClass, unitType, remotePrice, sym, quoteCur)
                 }
                 return fallbackCostPerEnteredUnit ?: 0.0
+            }
+
+            fun convertTxDisplay(tx: AssetTransaction, amtNative: Double, resolvedCur: String): Double {
+                return if (ignoreFxChangesInGraph) {
+                    CurrencyFormatter.convert(
+                        amount = amtNative,
+                        fromCurrency = resolvedCur,
+                        toCurrency = displayCurrency.code,
+                        ratesPerUsd = fxRates
+                    )
+                } else {
+                    convertTransactionAmountToDisplay(
+                        tx = tx.copy(totalAmountNative = amtNative, nativeCurrency = resolvedCur),
+                        displayCurrencyCode = displayCurrency.code,
+                        historicalFxRatesPerUsd = effectiveHistoricalFx,
+                        fallbackRatesPerUsd = fxRates
+                    )
+                }
             }
 
             val holdingAvgCostBySymbol = currentHoldings.associate {
@@ -3156,12 +3325,7 @@ class PortfolioRepository(
                     }
                     when (tx.type) {
                         TransactionType.BUY -> {
-                            val amtDisplay = convertTransactionAmountToDisplay(
-                                tx = txWithResolvedCur.copy(totalAmountNative = tx.quantity),
-                                displayCurrencyCode = displayCurrency.code,
-                                historicalFxRatesPerUsd = historicalFxRatesPerUsd,
-                                fallbackRatesPerUsd = fxRates
-                            )
+                            val amtDisplay = convertTxDisplay(txWithResolvedCur, tx.quantity, resolvedCur)
                             pos.openQty += tx.quantity
                             if (isForeignCash && amtDisplay > 0.0) {
                                 pos.openCostBasisDisplay += amtDisplay
@@ -3173,7 +3337,10 @@ class PortfolioRepository(
                         TransactionType.SELL -> {
                             val removed = tx.quantity.coerceAtMost(pos.openQty)
                             val proceedsDisplay = if (removed > 0.0) {
-                                if (tx.counterCurrency.equals(displayCurrency.code, ignoreCase = true) && tx.counterAmount != null && tx.counterAmount > 0.0) {
+                                if (!ignoreFxChangesInGraph &&
+                                    tx.counterCurrency.equals(displayCurrency.code, ignoreCase = true) &&
+                                    tx.counterAmount != null && tx.counterAmount > 0.0
+                                ) {
                                     tx.counterAmount * (removed / tx.quantity.coerceAtLeast(1e-8))
                                 } else {
                                     convertAtTimestamp(
@@ -3181,7 +3348,7 @@ class PortfolioRepository(
                                         fromCurrency = resolvedCur,
                                         toCurrency = displayCurrency.code,
                                         timestampSec = txSec,
-                                        historicalFxRatesPerUsd = historicalFxRatesPerUsd,
+                                        historicalFxRatesPerUsd = effectiveHistoricalFx,
                                         fallbackRatesPerUsd = fxRates
                                     )
                                 }
@@ -3214,12 +3381,7 @@ class PortfolioRepository(
                                 pos.openCostBasisNative += lotCostNative
                                 pos.totalBuysCostNative += lotCostNative
                                 pos.hasTrackedCost = true
-                                val lotCostDisplay = convertTransactionAmountToDisplay(
-                                    tx = tx.copy(totalAmountNative = lotCostNative, nativeCurrency = resolvedCur),
-                                    displayCurrencyCode = displayCurrency.code,
-                                    historicalFxRatesPerUsd = historicalFxRatesPerUsd,
-                                    fallbackRatesPerUsd = fxRates
-                                )
+                                val lotCostDisplay = convertTxDisplay(tx, lotCostNative, resolvedCur)
                                 pos.openCostBasisDisplay += lotCostDisplay
                                 pos.hasTrackedDisplayCost = true
                                 totalBuysCapitalDisplay += lotCostDisplay
@@ -3229,12 +3391,7 @@ class PortfolioRepository(
                         TransactionType.SELL -> {
                             val soldQty = if (pos.openQty > 0.0) tx.quantity.coerceAtMost(pos.openQty) else tx.quantity
                             val proceedsNative = if (tx.totalAmountNative > 0.0) tx.totalAmountNative else (soldQty * tx.unitPriceNative)
-                            val proceedsDisplay = convertTransactionAmountToDisplay(
-                                tx = tx.copy(totalAmountNative = proceedsNative, nativeCurrency = resolvedCur),
-                                displayCurrencyCode = displayCurrency.code,
-                                historicalFxRatesPerUsd = historicalFxRatesPerUsd,
-                                fallbackRatesPerUsd = fxRates
-                            )
+                            val proceedsDisplay = convertTxDisplay(tx, proceedsNative, resolvedCur)
                             val isSameCurrency = resolvedCur.equals(displayCurrency.code, ignoreCase = true)
                             if (pos.openQty > 1e-8 && soldQty > 0.0) {
                                 val avgCost = if (pos.hasTrackedCost && pos.openCostBasisNative > 0.0) {
@@ -3255,7 +3412,7 @@ class PortfolioRepository(
                                     proceedsDisplay - costSoldDisplay
                                 } else {
                                     tx.realizedPnlNative?.let {
-                                        convertAtTimestamp(it, resolvedCur, displayCurrency.code, txSec, historicalFxRatesPerUsd, fxRates)
+                                        convertAtTimestamp(it, resolvedCur, displayCurrency.code, txSec, effectiveHistoricalFx, fxRates)
                                     }
                                 }
                                 if (pnlDisplay != null) {
@@ -3268,7 +3425,7 @@ class PortfolioRepository(
                                             fromCurrency = resolvedCur,
                                             toCurrency = displayCurrency.code,
                                             timestampSec = txSec,
-                                            historicalFxRatesPerUsd = historicalFxRatesPerUsd,
+                                            historicalFxRatesPerUsd = effectiveHistoricalFx,
                                             fallbackRatesPerUsd = fxRates
                                         )
                                         val assetReal = (pnlNative ?: 0.0) * fxAtSell
@@ -3296,7 +3453,7 @@ class PortfolioRepository(
                                     fromCurrency = resolvedCur,
                                     toCurrency = displayCurrency.code,
                                     timestampSec = txSec,
-                                    historicalFxRatesPerUsd = historicalFxRatesPerUsd,
+                                    historicalFxRatesPerUsd = effectiveHistoricalFx,
                                     fallbackRatesPerUsd = fxRates
                                 )
                                 pos.realizedPnlDisplay += realizedDisp
@@ -3341,10 +3498,10 @@ class PortfolioRepository(
             val evalNowSec = nowMillis / 1000L
 
             fun valueAtTimestamp(evalBucketSec: Long): EvalSnapshot {
-                val ratesAtEval = if (evalBucketSec >= lastBucketSec || historicalFxRatesPerUsd.isEmpty()) {
+                val ratesAtEval = if (ignoreFxChangesInGraph || freezeIntradayFx || evalBucketSec >= lastBucketSec || effectiveHistoricalFx.isEmpty()) {
                     fxRates
                 } else {
-                    ratesAtTimestamp(evalBucketSec, historicalFxRatesPerUsd, fxRates, evalNowSec)
+                    ratesAtTimestamp(evalBucketSec, effectiveHistoricalFx, fxRates, evalNowSec)
                 }
 
                 var valueDisplay = 0.0
@@ -3509,10 +3666,10 @@ class PortfolioRepository(
                 ledgerTotalTimeline
             } else {
                 buckets.map { bucketSec ->
-                    val ratesAtEval = if (bucketSec >= lastBucketSec || historicalFxRatesPerUsd.isEmpty()) {
+                    val ratesAtEval = if (ignoreFxChangesInGraph || freezeIntradayFx || bucketSec >= lastBucketSec || effectiveHistoricalFx.isEmpty()) {
                         fxRates
                     } else {
-                        ratesAtTimestamp(bucketSec, historicalFxRatesPerUsd, fxRates, evalNowSec)
+                        ratesAtTimestamp(bucketSec, effectiveHistoricalFx, fxRates, evalNowSec)
                     }
                     val totalAtBucket = currentHoldings.sumOf { holding ->
                         val symKey = holding.symbol.uppercase(Locale.US)
@@ -3863,8 +4020,17 @@ class PortfolioRepository(
         internal data class IndonesianGoldSelection(
             val sellPricePerGram: Double,
             val buybackPricePerGram: Double,
+            val hasExplicitBuyback: Boolean,
             val matchedMaterialType: String,
             val matchedWeightGrams: Double
+        )
+
+        private data class GoldCandidate(
+            val item: LogamMuliaItem,
+            val weight: Double,
+            val sellPerGram: Double,
+            val buybackPerGram: Double,
+            val hasExplicitBuyback: Boolean
         )
 
         internal fun selectBestIndonesianGoldQuote(
@@ -3877,11 +4043,23 @@ class PortfolioRepository(
                 val cur = item.currency?.trim()?.uppercase(Locale.US)
                 if (!cur.isNullOrEmpty() && cur != "IDR") return@mapNotNull null
                 val weight = item.weight?.takeIf { it.isFinite() && it > 0.0 } ?: return@mapNotNull null
-                val sellTotal = item.sellPrice?.takeIf { it.isFinite() && it > 0.0 } ?: return@mapNotNull null
-                val perGram = sellTotal / weight
-                if (perGram < 500_000.0) return@mapNotNull null
-                val buybackPerGram = (item.buybackPrice?.takeIf { it.isFinite() && it > 0.0 }?.div(weight)) ?: perGram
-                Triple(item, weight, perGram to buybackPerGram)
+                val sellPerGram = item.sellPrice
+                    ?.takeIf { it.isFinite() && it > 0.0 }
+                    ?.div(weight)
+                    ?.takeIf { it >= 500_000.0 }
+                val explicitBuybackPerGram = item.buybackPrice
+                    ?.takeIf { it.isFinite() && it > 0.0 }
+                    ?.div(weight)
+                    ?.takeIf { it >= 500_000.0 }
+                val effectiveBuybackPerGram = explicitBuybackPerGram ?: sellPerGram ?: return@mapNotNull null
+                val effectiveSellPerGram = sellPerGram ?: effectiveBuybackPerGram
+                GoldCandidate(
+                    item = item,
+                    weight = weight,
+                    sellPerGram = effectiveSellPerGram,
+                    buybackPerGram = effectiveBuybackPerGram,
+                    hasExplicitBuyback = explicitBuybackPerGram != null
+                )
             }
             if (validItems.isEmpty()) return null
 
@@ -3917,7 +4095,7 @@ class PortfolioRepository(
             }
 
             val candidates = validItems
-                .map { it to brandTier(it.first) }
+                .map { it to brandTier(it.item) }
                 .filter { it.second < 99 }
                 .ifEmpty {
                     if (cleanSym.startsWith("ANTAM") || cleanSym.startsWith("UBS") || cleanSym.startsWith("GALERI")) {
@@ -3927,19 +4105,21 @@ class PortfolioRepository(
                 }
 
             val best = candidates.minWithOrNull(
-                compareBy<Pair<Triple<LogamMuliaItem, Double, Pair<Double, Double>>, Int>>(
+                compareBy<Pair<GoldCandidate, Int>>(
+                    { !it.first.hasExplicitBuyback },
                     { it.second },
-                    { kotlin.math.abs(it.first.second - 1.0) > 1e-6 },
-                    { it.first.second < 1.0 },
-                    { kotlin.math.abs(it.first.second - 1.0) }
+                    { kotlin.math.abs(it.first.weight - 1.0) > 1e-6 },
+                    { it.first.weight < 1.0 },
+                    { kotlin.math.abs(it.first.weight - 1.0) }
                 )
             )?.first ?: return null
 
             return IndonesianGoldSelection(
-                sellPricePerGram = best.third.first,
-                buybackPricePerGram = best.third.second,
-                matchedMaterialType = best.first.materialType.orEmpty(),
-                matchedWeightGrams = best.second
+                sellPricePerGram = best.sellPerGram,
+                buybackPricePerGram = best.buybackPerGram,
+                hasExplicitBuyback = best.hasExplicitBuyback,
+                matchedMaterialType = best.item.materialType.orEmpty(),
+                matchedWeightGrams = best.weight
             )
         }
 
@@ -3974,7 +4154,7 @@ class PortfolioRepository(
             if (timestampSec >= lastPt.timestampSec) {
                 if (nowSec > lastPt.timestampSec &&
                     timestampSec <= nowSec &&
-                    (nowSec - lastPt.timestampSec) <= 7L * 86_400L &&
+                    (nowSec - lastPt.timestampSec) <= 14L * 86_400L &&
                     fallback > 0.0
                 ) {
                     val span = (nowSec - lastPt.timestampSec).toDouble()
@@ -4011,6 +4191,102 @@ class PortfolioRepository(
                 .coerceIn(0.0, 1.0)
             val smoothed = p0.value + (p1.value - p0.value) * fraction
             return smoothed.takeIf { it.isFinite() && it > 0.0 } ?: fallback
+        }
+
+        fun lookupRatesPerUsdAtTimestamp(
+            timestampSec: Long,
+            historicalFxRatesPerUsd: Map<String, List<HistoricalPoint>>,
+            liveRatesPerUsd: Map<String, Double>,
+            nowSec: Long = System.currentTimeMillis() / 1000L
+        ): Map<String, Double> = ratesAtTimestamp(
+            timestampSec = timestampSec,
+            historicalFxRatesPerUsd = historicalFxRatesPerUsd,
+            fallbackRatesPerUsd = liveRatesPerUsd,
+            nowSec = nowSec
+        )
+
+        /**
+         * Builds daily-interpolated FX cross-rate points (`1 fromCurrency -> ? toCurrency`)
+         * using daily Frankfurter ECB rates for multi-day timeframes, while keeping 1D steady
+         * at the latest live rate.
+         */
+        fun buildFxCrossRateTimeline(
+            fromCurrency: String,
+            toCurrency: String,
+            timeframe: ChartTimeframe,
+            historicalFxRatesPerUsd: Map<String, List<HistoricalPoint>>,
+            liveRatesPerUsd: Map<String, Double>,
+            nowMillis: Long = System.currentTimeMillis()
+        ): List<HistoricalPoint> {
+            val fromCur = fromCurrency.trim().uppercase(Locale.US)
+            val toCur = toCurrency.trim().uppercase(Locale.US)
+            val nowSec = nowMillis / 1000L
+            val liveCrossRate = CurrencyFormatter.convert(
+                amount = 1.0,
+                fromCurrency = fromCur,
+                toCurrency = toCur,
+                ratesPerUsd = liveRatesPerUsd
+            )
+
+            if (timeframe == ChartTimeframe.ONE_DAY) {
+                val endHour = (nowSec / 3600L) * 3600L
+                return (24 downTo 0).map { offset ->
+                    val ts = if (offset == 0 && nowSec > endHour) nowSec else endHour - offset * 3600L
+                    HistoricalPoint(timestampSec = ts, value = liveCrossRate)
+                }
+            }
+
+            val daySec = 86_400L
+            val (count, stepSec) = when (timeframe) {
+                ChartTimeframe.ONE_DAY -> 24 to 3600L
+                ChartTimeframe.FIVE_DAYS -> 30 to (4L * 3600L)
+                ChartTimeframe.MONTH -> 30 to daySec
+                ChartTimeframe.QUARTER -> 90 to daySec
+                ChartTimeframe.YTD -> {
+                    val dayOfYear = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
+                        .get(Calendar.DAY_OF_YEAR)
+                        .coerceAtLeast(2)
+                    dayOfYear to daySec
+                }
+                ChartTimeframe.YEAR -> 91 to (4L * daySec)
+                ChartTimeframe.FIVE_YEARS -> 130 to (14L * daySec)
+                ChartTimeframe.ALL -> {
+                    val earliestTs = listOfNotNull(
+                        historicalFxRatesPerUsd[fromCur]?.firstOrNull()?.timestampSec,
+                        historicalFxRatesPerUsd[toCur]?.firstOrNull()?.timestampSec
+                    ).minOrNull()
+                    if (earliestTs != null && earliestTs < nowSec - daySec) {
+                        val spanDays = ((nowSec - earliestTs) / daySec).toInt().coerceIn(7, 5 * 365)
+                        val stepDays = (spanDays / 90).coerceAtLeast(1)
+                        val step = stepDays.toLong() * daySec
+                        val numSteps = ((nowSec - earliestTs) / step).toInt().coerceAtLeast(2)
+                        numSteps to step
+                    } else {
+                        60 to (30L * daySec)
+                    }
+                }
+            }
+
+            val anchorEnd = (nowSec / stepSec) * stepSec
+            val buckets = (count downTo 0).map { i -> anchorEnd - i * stepSec }.toMutableList()
+            if (nowSec > buckets.last()) {
+                buckets.add(nowSec)
+            }
+            val lastBucket = buckets.last()
+            return buckets.distinct().sorted().map { bucketSec ->
+                val value = if (bucketSec >= lastBucket || historicalFxRatesPerUsd.isEmpty()) {
+                    liveCrossRate
+                } else {
+                    val ratesAt = ratesAtTimestamp(bucketSec, historicalFxRatesPerUsd, liveRatesPerUsd, nowSec)
+                    CurrencyFormatter.convert(
+                        amount = 1.0,
+                        fromCurrency = fromCur,
+                        toCurrency = toCur,
+                        ratesPerUsd = ratesAt
+                    )
+                }
+                HistoricalPoint(timestampSec = bucketSec, value = value)
+            }
         }
 
         internal fun ratesAtTimestamp(

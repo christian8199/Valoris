@@ -484,6 +484,94 @@ object CurrencyFormatter {
         return amountInUsd * toRate
     }
 
+    data class StrongerFxQuote(
+        val baseCurrency: String,
+        val quoteCurrency: String,
+        val defaultRate: Double
+    ) {
+        fun toDirectionalRate(fromCurrency: String, toCurrency: String, enteredRate: Double): Double {
+            if (fromCurrency.equals(toCurrency, ignoreCase = true)) return 1.0
+            if (!enteredRate.isFinite() || enteredRate <= 0.0) return 0.0
+            return when {
+                fromCurrency.equals(baseCurrency, ignoreCase = true) &&
+                    toCurrency.equals(quoteCurrency, ignoreCase = true) -> enteredRate
+                fromCurrency.equals(quoteCurrency, ignoreCase = true) &&
+                    toCurrency.equals(baseCurrency, ignoreCase = true) -> 1.0 / enteredRate
+                else -> enteredRate
+            }
+        }
+
+        fun fromDirectionalRate(fromCurrency: String, toCurrency: String, directionalRate: Double): Double {
+            if (fromCurrency.equals(toCurrency, ignoreCase = true)) return 1.0
+            if (!directionalRate.isFinite() || directionalRate <= 0.0) return defaultRate
+            return when {
+                fromCurrency.equals(baseCurrency, ignoreCase = true) &&
+                    toCurrency.equals(quoteCurrency, ignoreCase = true) -> directionalRate
+                fromCurrency.equals(quoteCurrency, ignoreCase = true) &&
+                    toCurrency.equals(baseCurrency, ignoreCase = true) -> 1.0 / directionalRate
+                else -> directionalRate
+            }
+        }
+    }
+
+    /**
+     * Resolves any currency pair into canonical "1 strongerCurrency = X weakerCurrency" form so X >= 1.0
+     * and avoids tiny leading decimals like 0.000062.
+     */
+    fun resolveStrongerFxQuote(
+        currencyA: String,
+        currencyB: String,
+        ratesPerUsd: Map<String, Double>
+    ): StrongerFxQuote {
+        val codeA = currencyA.trim().uppercase(Locale.US).ifBlank { "USD" }
+        val codeB = currencyB.trim().uppercase(Locale.US).ifBlank { "USD" }
+        if (codeA == codeB) {
+            return StrongerFxQuote(baseCurrency = codeA, quoteCurrency = codeB, defaultRate = 1.0)
+        }
+        val rateA = (ratesPerUsd[codeA] ?: defaultFallbackRatePerUsd(codeA)).takeIf { it.isFinite() && it > 0.0 } ?: 1.0
+        val rateB = (ratesPerUsd[codeB] ?: defaultFallbackRatePerUsd(codeB)).takeIf { it.isFinite() && it > 0.0 } ?: 1.0
+        return if (rateA <= rateB) {
+            StrongerFxQuote(
+                baseCurrency = codeA,
+                quoteCurrency = codeB,
+                defaultRate = (rateB / rateA).takeIf { it.isFinite() && it > 0.0 } ?: 1.0
+            )
+        } else {
+            StrongerFxQuote(
+                baseCurrency = codeB,
+                quoteCurrency = codeA,
+                defaultRate = (rateA / rateB).takeIf { it.isFinite() && it > 0.0 } ?: 1.0
+            )
+        }
+    }
+
+    fun formatStrongerRateInput(rate: Double): String {
+        if (!rate.isFinite() || rate <= 0.0) return "1"
+        val decimals = when {
+            rate >= 100.0 -> 2
+            rate >= 1.0 -> 4
+            else -> 6
+        }
+        val bd = BigDecimal.valueOf(rate)
+            .setScale(decimals, RoundingMode.HALF_UP)
+            .stripTrailingZeros()
+        return if (bd.compareTo(BigDecimal.ZERO) == 0) "0" else bd.toPlainString()
+    }
+
+    fun buildRatesPerUsdMap(dashboard: com.example.domain.model.PortfolioDashboardData): Map<String, Double> =
+        buildMap {
+            SupportedCurrency.entries.forEach { put(it.code, defaultFallbackRatePerUsd(it.code)) }
+            put("USD", 1.0)
+            if (dashboard.usdToDisplayRate > 0.0) {
+                put(dashboard.displayCurrency.code, dashboard.usdToDisplayRate)
+            }
+            dashboard.fxRatesList.forEach { fx ->
+                if (fx.rateInBaseCurrency > 0.0 && dashboard.usdToDisplayRate > 0.0) {
+                    put(fx.currencyCode, dashboard.usdToDisplayRate / fx.rateInBaseCurrency)
+                }
+            }
+        }
+
     fun defaultFallbackRatePerUsd(currencyCode: String): Double = when (currencyCode.uppercase(Locale.US)) {
         "USD" -> 1.0
         "IDR" -> 15850.0

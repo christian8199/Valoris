@@ -85,6 +85,7 @@ fun SettingsScreen(
     onSelectOverviewGraphMode: (MovementGraphMode) -> Unit,
     onSelectDefaultChartTimeframe: (ChartTimeframe) -> Unit,
     onSelectChartTimezoneMode: (ChartTimezoneMode) -> Unit,
+    onToggleIgnoreFxChangesInGraph: (Boolean) -> Unit,
     onToggleBalanceHidden: (Boolean) -> Unit,
     onSelectRefreshInterval: (RefreshInterval) -> Unit,
     onEnableAppLock: (pin: String, biometricEnabled: Boolean) -> Unit,
@@ -376,6 +377,19 @@ fun SettingsScreen(
                             )
                         }
                     }
+
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 14.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant
+                    )
+
+                    SettingsToggleRow(
+                        title = "Ignore FX Changes in Graphs",
+                        subtitle = "Evaluate asset & return timelines at constant current FX rates without currency fluctuation",
+                        checked = dashboard.ignoreFxChangesInGraph,
+                        onCheckedChange = onToggleIgnoreFxChangesInGraph,
+                        testTag = "switch_ignore_fx_graph"
+                    )
                 }
             }
         }

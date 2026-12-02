@@ -102,8 +102,6 @@ private class TradingPeriodsHistoryAdapter : JsonAdapter<YahooRegularTradingPeri
 
 object NetworkModule {
     private const val YAHOO_BASE_URL = "https://query1.finance.yahoo.com/"
-    private const val OPEN_ER_BASE_URL = "https://open.er-api.com/"
-    private const val FRANKFURTER_BASE_URL = "https://api.frankfurter.dev/"
 
     private val moshi: Moshi by lazy {
         Moshi.Builder()
@@ -139,24 +137,6 @@ object NetworkModule {
             .create(MarketApiService::class.java)
     }
 
-    val openErFxService: OpenErFxService by lazy {
-        Retrofit.Builder()
-            .baseUrl(OPEN_ER_BASE_URL)
-            .client(okHttpClient)
-            .addConverterFactory(MoshiConverterFactory.create(moshi))
-            .build()
-            .create(OpenErFxService::class.java)
-    }
-
-    val frankfurterFxService: FrankfurterFxService by lazy {
-        Retrofit.Builder()
-            .baseUrl(FRANKFURTER_BASE_URL)
-            .client(okHttpClient)
-            .addConverterFactory(MoshiConverterFactory.create(moshi))
-            .build()
-            .create(FrankfurterFxService::class.java)
-    }
-
     private const val LOGAM_MULIA_BASE_URL = "https://logam-mulia-api.iamutaki.workers.dev/"
 
     val logamMuliaApiService: LogamMuliaApiService by lazy {
@@ -166,5 +146,16 @@ object NetworkModule {
             .addConverterFactory(MoshiConverterFactory.create(moshi))
             .build()
             .create(LogamMuliaApiService::class.java)
+    }
+
+    private const val FRANKFURTER_BASE_URL = "https://api.frankfurter.dev/v1/"
+
+    val frankfurterApiService: FrankfurterApiService by lazy {
+        Retrofit.Builder()
+            .baseUrl(FRANKFURTER_BASE_URL)
+            .client(okHttpClient)
+            .addConverterFactory(MoshiConverterFactory.create(moshi))
+            .build()
+            .create(FrankfurterApiService::class.java)
     }
 }

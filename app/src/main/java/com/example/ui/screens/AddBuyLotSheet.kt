@@ -47,6 +47,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.domain.model.AssetClass
+import com.example.data.repository.PortfolioRepository
+import com.example.domain.model.HistoricalPoint
 import com.example.domain.model.SupportedCurrency
 import com.example.domain.model.ValuedHolding
 import com.example.ui.theme.LocalWealthColors
@@ -58,8 +60,10 @@ import com.example.util.CurrencyFormatter
 fun AddBuyLotSheet(
     target: ValuedHolding,
     displayCurrency: SupportedCurrency,
-    onConfirmBuy: (addedQuantity: Double, buyPricePerUnit: Double?, deductFromCash: Boolean, buyDateMillis: Long?) -> Unit,
-    onDismiss: () -> Unit
+    onConfirmBuy: (addedQuantity: Double, buyPricePerUnit: Double?, deductFromCash: Boolean, buyDateMillis: Long?, customFxRateToDisplay: Double?) -> Unit,
+    onDismiss: () -> Unit,
+    liveRatesPerUsd: Map<String, Double> = emptyMap(),
+    historicalFxRatesPerUsd: Map<String, List<HistoricalPoint>> = emptyMap()
 ) {
     BackHandler(onBack = onDismiss)
 
@@ -77,6 +81,7 @@ fun AddBuyLotSheet(
     }
     var deductFromCash by remember { mutableStateOf(false) }
     var buyDateMillis by remember { mutableStateOf<Long?>(System.currentTimeMillis()) }
+    var customFxText by remember(target.holding.id) { mutableStateOf("") }
     var showDatePicker by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
 
@@ -297,6 +302,80 @@ fun AddBuyLotSheet(
                 }
             }
 
+            val isForeignToDisplay = !holding.nativeCurrency.equals(displayCurrency.code, ignoreCase = true)
+            val dateRatesPerUsd = remember(buyDateMillis, liveRatesPerUsd, historicalFxRatesPerUsd, isForeignToDisplay) {
+                if (!isForeignToDisplay) emptyMap()
+                else PortfolioRepository.lookupRatesPerUsdAtTimestamp(
+                    timestampSec = (buyDateMillis ?: System.currentTimeMillis()) / 1000L,
+                    historicalFxRatesPerUsd = historicalFxRatesPerUsd,
+                    liveRatesPerUsd = liveRatesPerUsd
+                )
+            }
+            val quotePair = remember(holding.nativeCurrency, displayCurrency.code, dateRatesPerUsd, isForeignToDisplay) {
+                if (!isForeignToDisplay) null
+                else CurrencyFormatter.resolveStrongerFxQuote(
+                    currencyA = holding.nativeCurrency,
+                    currencyB = displayCurrency.code,
+                    ratesPerUsd = dateRatesPerUsd
+                )
+            }
+            val enteredStrongerFx = customFxText.toDoubleOrNull()?.takeIf { it > 0.0 }
+            val resolvedCustomFxToDisplay = if (isForeignToDisplay && quotePair != null && enteredStrongerFx != null) {
+                quotePair.toDirectionalRate(
+                    fromCurrency = holding.nativeCurrency,
+                    toCurrency = displayCurrency.code,
+                    enteredRate = enteredStrongerFx
+                )
+            } else null
+
+            if (isForeignToDisplay && quotePair != null) {
+                val effectiveNativeToDisplay = resolvedCustomFxToDisplay ?: quotePair.toDirectionalRate(
+                    fromCurrency = holding.nativeCurrency,
+                    toCurrency = displayCurrency.code,
+                    enteredRate = quotePair.defaultRate
+                )
+                val fxSourceTag = "Frankfurter (ECB)"
+                val lotUnitPrice = if (isCash) 1.0 else (buyPrice ?: target.unitQuoteNative)
+                val lotDisplayCost = if (addedQty > 0.0 && lotUnitPrice > 0.0) {
+                    addedQty * lotUnitPrice * effectiveNativeToDisplay
+                } else null
+
+                OutlinedTextField(
+                    value = customFxText,
+                    onValueChange = { input ->
+                        if (input.isEmpty() || input.matches(CurrencyFormatter.DECIMAL_INPUT_REGEX)) {
+                            customFxText = input
+                        }
+                    },
+                    label = { Text("Buy FX Rate (1 ${quotePair.baseCurrency} = ? ${quotePair.quoteCurrency}, opt)") },
+                    placeholder = {
+                        Text("Auto $fxSourceTag: ${CurrencyFormatter.formatStrongerRateInput(quotePair.defaultRate)}")
+                    },
+                    trailingIcon = if (customFxText.isNotEmpty()) {
+                        {
+                            TextButton(onClick = { customFxText = "" }) {
+                                Text("Auto")
+                            }
+                        }
+                    } else null,
+                    supportingText = {
+                        val refText = "Auto $fxSourceTag: 1 ${quotePair.baseCurrency} = ${CurrencyFormatter.formatStrongerRateInput(quotePair.defaultRate)} ${quotePair.quoteCurrency}"
+                        val text = if (lotDisplayCost != null) {
+                            val label = if (isCash) "Deposit" else "Lot cost"
+                            "$label: ${CurrencyFormatter.formatAmount(lotDisplayCost, displayCurrency.code)} · $refText"
+                        } else {
+                            refText
+                        }
+                        Text(text)
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("add_buy_fx_rate_input")
+                )
+            }
+
             // Live Weighted Position Preview
             if (addedQty > 0.0) {
                 Surface(
@@ -375,7 +454,13 @@ fun AddBuyLotSheet(
                     if (qty == null || qty <= 0.0) {
                         validationError = "Please enter a positive quantity to add."
                     } else {
-                        onConfirmBuy(qty, buyPriceText.toDoubleOrNull(), deductFromCash, buyDateMillis)
+                        onConfirmBuy(
+                            qty,
+                            buyPriceText.toDoubleOrNull(),
+                            deductFromCash,
+                            buyDateMillis,
+                            resolvedCustomFxToDisplay
+                        )
                     }
                 },
                 modifier = Modifier

@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CurrencyExchange
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -74,6 +75,7 @@ fun MovementScreen(
     onSelectTimeframe: (ChartTimeframe) -> Unit,
     onSelectGraphMode: (MovementGraphMode) -> Unit,
     onToggleRespectBuyDates: () -> Unit,
+    onToggleIgnoreFxChangesInGraph: () -> Unit = {},
     onRefreshMovement: () -> Unit,
     onAddHoldingClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -126,11 +128,17 @@ fun MovementScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
+                ) {
                     Text(
                         text = "Asset Movement",
                         style = MaterialTheme.typography.displayMedium,
-                        color = MaterialTheme.colorScheme.onBackground
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = "Total portfolio & cross-asset performance (${dashboard.displayCurrency.code})",
@@ -219,6 +227,21 @@ fun MovementScreen(
                             modifier = Modifier.testTag("toggle_respect_buy_dates")
                         )
                     }
+
+                    val isIgnoringFx = movement.ignoreFxChangesInGraph || dashboard.ignoreFxChangesInGraph
+                    FilterChip(
+                        selected = isIgnoringFx,
+                        onClick = onToggleIgnoreFxChangesInGraph,
+                        label = { Text("Pure Asset (No FX)") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (isIgnoringFx) Icons.Filled.Check else Icons.Filled.CurrencyExchange,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        modifier = Modifier.testTag("toggle_ignore_fx_graph")
+                    )
                 }
 
                 if (movement.isLoading) {
@@ -375,11 +398,14 @@ fun MovementScreen(
                                             timezoneId = movement.marketTimezoneId,
                                             timezoneMode = dashboard.chartTimezoneMode
                                         )
+                                        val fxSuffix = if (movement.ignoreFxChangesInGraph || dashboard.ignoreFxChangesInGraph) {
+                                            " · Fixed FX"
+                                        } else ""
                                         Text(
                                             text = if (totalScrubIndex != null) {
-                                                "On $scrubLabel"
+                                                "On $scrubLabel$fxSuffix"
                                             } else {
-                                                "Drag to inspect · 2 fingers to select range"
+                                                "Drag to inspect · 2 fingers to select range$fxSuffix"
                                             },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -547,8 +573,11 @@ fun MovementScreen(
                                         if (totalScrubIndex != null) "On $scrubLabel" else "Unrealized + Realized · 2 fingers for range"
                                     } ?: "Unrealized + Realized Return"
                                 }
+                                val fxSuffix = if (movement.ignoreFxChangesInGraph || dashboard.ignoreFxChangesInGraph) {
+                                    " · Fixed FX"
+                                } else ""
                                 Text(
-                                    text = dateNote,
+                                    text = "$dateNote$fxSuffix",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = if (isRanging) lineColor else MaterialTheme.colorScheme.onSurfaceVariant
                                 )

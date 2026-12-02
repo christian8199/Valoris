@@ -119,6 +119,39 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
         initialValue = PortfolioHistorySummary()
     )
 
+    val historicalFxRatesPerUsd: StateFlow<Map<String, List<HistoricalPoint>>> =
+        repository.historicalFxRatesFlow.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyMap()
+        )
+
+    val singleBuyCustomFxRates: StateFlow<Map<Long, Double>> = combine(
+        repository.transactionsFlow,
+        repository.dashboardFlow
+    ) { txs, dash ->
+        val displayCode = dash.displayCurrency.code
+        txs.filter { it.holdingId != null }
+            .groupBy { it.holdingId!! }
+            .mapNotNull { (holdingId, list) ->
+                val single = list.singleOrNull() ?: return@mapNotNull null
+                if (single.type == com.example.domain.model.TransactionType.BUY &&
+                    single.counterCurrency.equals(displayCode, ignoreCase = true) &&
+                    single.counterAmount != null && single.counterAmount > 0.0 &&
+                    single.totalAmountNative > 0.0
+                ) {
+                    holdingId to (single.counterAmount / single.totalAmountNative)
+                } else {
+                    null
+                }
+            }
+            .toMap()
+    }.flowOn(Dispatchers.Default).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = emptyMap()
+    )
+
     val appLockConfig: StateFlow<AppLockConfig> = repository.appLockConfigFlow.stateIn(
         scope = viewModelScope,
         started = SharingStarted.Eagerly,
@@ -214,7 +247,9 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
         val type: com.example.domain.model.TransactionType,
         val quantity: Double,
         val unitPriceNative: Double,
-        val timestampMillis: Long
+        val timestampMillis: Long,
+        val counterCurrency: String?,
+        val counterAmount: Double?
     )
 
     private data class MovementReloadKey(
@@ -224,7 +259,10 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
         val hasData: Boolean,
         val includeExtendedHours: Boolean,
         val useMoneyWeightedReturn: Boolean,
-        val defaultTimeframe: ChartTimeframe
+        val ignoreFxChangesInGraph: Boolean,
+        val defaultTimeframe: ChartTimeframe,
+        val usdToDisplayRate: Double,
+        val historicalFxSignature: Map<String, Pair<Int, Long>>
     )
 
     @OptIn(FlowPreview::class)
@@ -232,8 +270,9 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             combine(
                 repository.dashboardFlow,
-                repository.transactionsFlow
-            ) { dash, txs ->
+                repository.transactionsFlow,
+                repository.historicalFxRatesFlow
+            ) { dash, txs, histFx ->
                 MovementReloadKey(
                     currency = dash.displayCurrency,
                     holdingSignature = dash.valuedHoldings.map {
@@ -250,13 +289,20 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
                             type = it.type,
                             quantity = it.quantity,
                             unitPriceNative = it.unitPriceNative,
-                            timestampMillis = it.timestampMillis
+                            timestampMillis = it.timestampMillis,
+                            counterCurrency = it.counterCurrency,
+                            counterAmount = it.counterAmount
                         )
                     },
                     hasData = dash.valuedHoldings.isNotEmpty() || txs.isNotEmpty(),
                     includeExtendedHours = dash.showExtendedHoursPrice,
                     useMoneyWeightedReturn = dash.useMoneyWeightedReturn,
-                    defaultTimeframe = dash.defaultChartTimeframe
+                    ignoreFxChangesInGraph = dash.ignoreFxChangesInGraph,
+                    defaultTimeframe = dash.defaultChartTimeframe,
+                    usdToDisplayRate = dash.usdToDisplayRate,
+                    historicalFxSignature = histFx.mapValues { (_, pts) ->
+                        pts.size to (pts.lastOrNull()?.timestampSec ?: 0L)
+                    }
                 )
             }
                 .distinctUntilChanged()
@@ -276,7 +322,8 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
                             respectBuyDates = current.respectBuyDates,
                             displayCurrency = key.currency,
                             includeExtendedHours = key.includeExtendedHours,
-                            useMoneyWeightedReturn = key.useMoneyWeightedReturn
+                            useMoneyWeightedReturn = key.useMoneyWeightedReturn,
+                            ignoreFxChangesInGraph = key.ignoreFxChangesInGraph
                         )
                     } else {
                         _movementState.value = PortfolioMovementData(
@@ -284,6 +331,7 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
                             graphMode = current.graphMode,
                             respectBuyDates = current.respectBuyDates,
                             useMoneyWeightedReturn = key.useMoneyWeightedReturn,
+                            ignoreFxChangesInGraph = key.ignoreFxChangesInGraph,
                             hasAnyBuyDates = false,
                             isLoading = false
                         )
@@ -302,7 +350,8 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
             respectBuyDates = current.respectBuyDates,
             displayCurrency = dash?.displayCurrency ?: SupportedCurrency.IDR,
             includeExtendedHours = dash?.showExtendedHoursPrice ?: false,
-            useMoneyWeightedReturn = dash?.useMoneyWeightedReturn ?: true
+            useMoneyWeightedReturn = dash?.useMoneyWeightedReturn ?: true,
+            ignoreFxChangesInGraph = dash?.ignoreFxChangesInGraph ?: false
         )
     }
 
@@ -319,7 +368,8 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
             respectBuyDates = !current.respectBuyDates,
             displayCurrency = dash?.displayCurrency ?: SupportedCurrency.IDR,
             includeExtendedHours = dash?.showExtendedHoursPrice ?: false,
-            useMoneyWeightedReturn = dash?.useMoneyWeightedReturn ?: true
+            useMoneyWeightedReturn = dash?.useMoneyWeightedReturn ?: true,
+            ignoreFxChangesInGraph = dash?.ignoreFxChangesInGraph ?: false
         )
     }
 
@@ -333,6 +383,7 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
             displayCurrency = dash?.displayCurrency ?: SupportedCurrency.IDR,
             includeExtendedHours = dash?.showExtendedHoursPrice ?: false,
             useMoneyWeightedReturn = dash?.useMoneyWeightedReturn ?: true,
+            ignoreFxChangesInGraph = dash?.ignoreFxChangesInGraph ?: false,
             forceRefresh = true
         )
     }
@@ -344,6 +395,7 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
         displayCurrency: SupportedCurrency,
         includeExtendedHours: Boolean,
         useMoneyWeightedReturn: Boolean,
+        ignoreFxChangesInGraph: Boolean,
         forceRefresh: Boolean = false
     ) {
         movementJob?.cancel()
@@ -353,6 +405,7 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
                 graphMode = graphMode,
                 respectBuyDates = respectBuyDates,
                 useMoneyWeightedReturn = useMoneyWeightedReturn,
+                ignoreFxChangesInGraph = ignoreFxChangesInGraph,
                 isLoading = true,
                 errorMessage = null
             )
@@ -363,6 +416,7 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
                 displayCurrency = displayCurrency,
                 includeExtendedHours = includeExtendedHours,
                 useMoneyWeightedReturn = useMoneyWeightedReturn,
+                ignoreFxChangesInGraph = ignoreFxChangesInGraph,
                 forceRefresh = forceRefresh
             )
             _movementState.value = data
@@ -505,6 +559,18 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             repository.setChartTimezoneMode(mode)
         }
+    }
+
+    fun setIgnoreFxChangesInGraph(ignore: Boolean) {
+        viewModelScope.launch {
+            repository.setIgnoreFxChangesInGraph(ignore)
+        }
+    }
+
+    fun toggleIgnoreFxChangesInGraph() {
+        val current = (uiState.value as? PortfolioContentState.Ready)?.dashboard?.ignoreFxChangesInGraph
+            ?: _movementState.value.ignoreFxChangesInGraph
+        setIgnoreFxChangesInGraph(!current)
     }
 
     fun unlockWithBiometric() {
@@ -725,10 +791,18 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun saveHolding(holding: Holding, deductFromCash: Boolean = false) {
+    fun saveHolding(
+        holding: Holding,
+        deductFromCash: Boolean = false,
+        customFxRateToDisplay: Double? = null
+    ) {
         viewModelScope.launch {
             try {
-                repository.saveHolding(holding, deductFromCash = deductFromCash)
+                repository.saveHolding(
+                    holding = holding,
+                    deductFromCash = deductFromCash,
+                    customFxRateToDisplay = customFxRateToDisplay
+                )
                 _snackbarEvents.emit("Saved ${holding.symbol.uppercase()}")
             } catch (e: CancellationException) {
                 throw e
@@ -744,7 +818,8 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
         addedQuantity: Double,
         buyPricePerUnit: Double?,
         buyDateMillis: Long?,
-        deductFromCash: Boolean = false
+        deductFromCash: Boolean = false,
+        customFxRateToDisplay: Double? = null
     ) {
         viewModelScope.launch {
             try {
@@ -753,7 +828,8 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
                     addedQuantity = addedQuantity,
                     buyPricePerUnit = buyPricePerUnit,
                     buyDateMillis = buyDateMillis,
-                    deductFromCash = deductFromCash
+                    deductFromCash = deductFromCash,
+                    customFxRateToDisplay = customFxRateToDisplay
                 )
                 _snackbarEvents.emit("Added new buy to $symbol")
             } catch (e: CancellationException) {
@@ -951,12 +1027,14 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
     ) {
         detailChartJob?.cancel()
         detailChartJob = viewModelScope.launch {
-            val includeExtended = (uiState.value as? PortfolioContentState.Ready)
-                ?.dashboard?.showExtendedHoursPrice ?: false
+            val dash = (uiState.value as? PortfolioContentState.Ready)?.dashboard
+            val includeExtended = dash?.showExtendedHoursPrice ?: false
+            val ignoreFx = dash?.ignoreFxChangesInGraph ?: false
             val historyWithMeta = repository.fetchSymbolHistoryWithMeta(
                 symbol = symbol,
                 timeframe = timeframe,
-                includeExtendedHours = includeExtended
+                includeExtendedHours = includeExtended,
+                ignoreFxChangesInGraph = ignoreFx
             )
             val isTroyOzToGramsChart = assetClass == AssetClass.COMMODITY &&
                 unitType == com.example.domain.model.UnitType.GRAMS &&

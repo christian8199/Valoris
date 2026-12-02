@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Diamond
 import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material.icons.filled.WbTwilight
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -174,209 +175,51 @@ fun HoldingLedgerCard(
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 16.dp, vertical = 14.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .background(accent.copy(alpha = 0.14f), RoundedCornerShape(12.dp)),
-                contentAlignment = Alignment.Center
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = iconForAssetClass(holding.assetClass),
-                    contentDescription = holding.assetClass.singularName,
-                    tint = accent,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-
-            Spacer(modifier = Modifier.width(12.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .background(accent.copy(alpha = 0.14f), RoundedCornerShape(12.dp)),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = holding.symbol,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    AssetClassPill(
-                        label = holding.assetClass.singularName,
-                        color = accent
-                    )
-                    if (item.quoteStatus == QuoteStatus.CACHED) {
-                        Text(
-                            text = "CACHED",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(2.dp))
-
-                Text(
-                    text = holding.name,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                Spacer(modifier = Modifier.height(4.dp))
-
-                val showDualSessionPrices = !isCash &&
-                    item.extendedPriceNative != null &&
-                    (item.marketStatus == MarketStatus.PRE_MARKET ||
-                        item.marketStatus == MarketStatus.POST_MARKET ||
-                        item.marketStatus == MarketStatus.CLOSED)
-                if (showDualSessionPrices) {
-                    val regularCloseText = CurrencyFormatter.formatAmount(
-                        amount = item.regularCloseNative,
-                        currencyCode = holding.nativeCurrency,
-                        isHidden = false
-                    )
-                    val extPrice = item.extendedPriceNative!!
-                    val extPriceText = CurrencyFormatter.formatAmount(
-                        amount = extPrice,
-                        currencyCode = holding.nativeCurrency,
-                        isHidden = false
-                    )
-                    val extDeltaPct = if (item.regularCloseNative > 0.0) {
-                        ((extPrice - item.regularCloseNative) / item.regularCloseNative) * 100.0
-                    } else 0.0
-                    val extColor = if (extDeltaPct >= 0.0) wealthColors.gain else wealthColors.loss
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Text(
-                            text = "$regularCloseText/${holding.unitType.shortLabel}",
-                            style = NumericTextStyles.cardAmount.copy(
-                                fontSize = 16.sp,
-                                lineHeight = 22.sp,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "· ${CurrencyFormatter.formatQuantity(holding.quantity, holding.unitType)}",
-                            style = NumericTextStyles.subAmount,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(2.dp))
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = iconForExtendedSession(item.marketStatus!!),
-                            contentDescription = item.marketStatus.label,
-                            tint = extColor,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Text(
-                            text = "$extPriceText (${CurrencyFormatter.formatPercent(extDeltaPct)})",
-                            style = NumericTextStyles.subAmount,
-                            color = extColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                } else {
-                    Text(
-                        text = qtyLine,
-                        style = NumericTextStyles.subAmount,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                    Icon(
+                        imageVector = iconForAssetClass(holding.assetClass),
+                        contentDescription = holding.assetClass.singularName,
+                        tint = accent,
+                        modifier = Modifier.size(22.dp)
                     )
                 }
 
-                item.marketStatus?.let { market ->
-                    Spacer(modifier = Modifier.height(5.dp))
+                Spacer(modifier = Modifier.width(12.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        MarketStateBadge(marketStatus = market)
-                        if (item.show24hMarketBadge) {
-                            ExtendedHoursBadge()
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.width(10.dp))
-
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    text = totalDisplayText,
-                    style = NumericTextStyles.cardAmount,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    softWrap = false
-                )
-
-                Spacer(modifier = Modifier.height(4.dp))
-
-                if (!isCash) {
-                    Row(
-                        modifier = Modifier
-                            .background(changeBg, BadgeShape8)
-                            .padding(horizontal = 7.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (isGain) Icons.AutoMirrored.Filled.TrendingUp else Icons.AutoMirrored.Filled.TrendingDown,
-                            contentDescription = null,
-                            tint = changeColor,
-                            modifier = Modifier.size(12.dp)
-                        )
                         Text(
-                            text = dayChangeText,
-                            style = NumericTextStyles.badge,
-                            color = changeColor,
+                            text = holding.symbol,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
-                            softWrap = false
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
-                    }
-
-                    if (pnlDisplayText != null) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        val isPnlGain = (item.unrealizedGainDisplay ?: 0.0) >= 0.0
-                        val pnlColor = if (isPnlGain) wealthColors.gain else wealthColors.loss
-                        Text(
-                            text = pnlDisplayText,
-                            style = NumericTextStyles.subAmount,
-                            color = pnlColor,
-                            maxLines = 1,
-                            softWrap = false
+                        AssetClassPill(
+                            label = holding.assetClass.singularName,
+                            color = accent
                         )
-                        if (pnlAttributionText != null) {
+                        if (item.quoteStatus == QuoteStatus.CACHED) {
                             Text(
-                                text = pnlAttributionText,
+                                text = "CACHED",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -384,26 +227,188 @@ fun HoldingLedgerCard(
                             )
                         }
                     }
-                } else {
+
+                    Spacer(modifier = Modifier.height(2.dp))
+
                     Text(
-                        text = cashWeightText,
-                        style = NumericTextStyles.subAmount,
+                        text = holding.name,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    val showDualSessionPrices = !isCash &&
+                        item.extendedPriceNative != null &&
+                        (item.marketStatus == MarketStatus.PRE_MARKET ||
+                            item.marketStatus == MarketStatus.POST_MARKET ||
+                            item.marketStatus == MarketStatus.CLOSED)
+                    if (showDualSessionPrices) {
+                        val regularCloseText = CurrencyFormatter.formatAmount(
+                            amount = item.regularCloseNative,
+                            currencyCode = holding.nativeCurrency,
+                            isHidden = false
+                        )
+                        val extPrice = item.extendedPriceNative!!
+                        val extPriceText = CurrencyFormatter.formatAmount(
+                            amount = extPrice,
+                            currencyCode = holding.nativeCurrency,
+                            isHidden = false
+                        )
+                        val extDeltaPct = if (item.regularCloseNative > 0.0) {
+                            ((extPrice - item.regularCloseNative) / item.regularCloseNative) * 100.0
+                        } else 0.0
+                        val extColor = if (extDeltaPct >= 0.0) wealthColors.gain else wealthColors.loss
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                text = "$regularCloseText/${holding.unitType.shortLabel}",
+                                style = NumericTextStyles.cardAmount.copy(
+                                    fontSize = 16.sp,
+                                    lineHeight = 22.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "· ${CurrencyFormatter.formatQuantity(holding.quantity, holding.unitType)}",
+                                style = NumericTextStyles.subAmount,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(2.dp))
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = iconForExtendedSession(item.marketStatus!!),
+                                contentDescription = item.marketStatus.label,
+                                tint = extColor,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "$extPriceText (${CurrencyFormatter.formatPercent(extDeltaPct)})",
+                                style = NumericTextStyles.subAmount,
+                                color = extColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = qtyLine,
+                            style = NumericTextStyles.subAmount,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    item.marketStatus?.let { market ->
+                        Spacer(modifier = Modifier.height(5.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            MarketStateBadge(marketStatus = market)
+                            if (item.show24hMarketBadge) {
+                                ExtendedHoursBadge()
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(10.dp))
+
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = totalDisplayText,
+                        style = NumericTextStyles.cardAmount,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         softWrap = false
                     )
-                    if (pnlDisplayText != null) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        val isPnlGain = (item.unrealizedGainDisplay ?: 0.0) >= 0.0
-                        val pnlColor = if (isPnlGain) wealthColors.gain else wealthColors.loss
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    if (!isCash) {
+                        Row(
+                            modifier = Modifier
+                                .background(changeBg, BadgeShape8)
+                                .padding(horizontal = 7.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isGain) Icons.AutoMirrored.Filled.TrendingUp else Icons.AutoMirrored.Filled.TrendingDown,
+                                contentDescription = null,
+                                tint = changeColor,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = dayChangeText,
+                                style = NumericTextStyles.badge,
+                                color = changeColor,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    } else {
                         Text(
-                            text = pnlDisplayText,
+                            text = cashWeightText,
                             style = NumericTextStyles.subAmount,
-                            color = pnlColor,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             softWrap = false
                         )
                     }
+                }
+            }
+
+            if (pnlDisplayText != null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                Spacer(modifier = Modifier.height(6.dp))
+                val isPnlGain = (item.unrealizedGainDisplay ?: 0.0) >= 0.0
+                val pnlColor = if (isPnlGain) wealthColors.gain else wealthColors.loss
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = if (pnlAttributionText != null) Arrangement.SpaceBetween else Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (pnlAttributionText != null) {
+                        Text(
+                            text = pnlAttributionText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp)
+                        )
+                    }
+                    Text(
+                        text = pnlDisplayText,
+                        style = NumericTextStyles.subAmount,
+                        fontWeight = FontWeight.Medium,
+                        color = pnlColor,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
         }
@@ -541,7 +546,9 @@ fun SyncStatusBadge(
             Text(
                 text = text,
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
