@@ -472,6 +472,23 @@ fun MovementScreen(
                         } else {
                             activePnl?.realizedDisplay ?: movement.latestRealizedPnlDisplay
                         }
+                        val assetPnlVal = if (rangeStartPnl != null && rangeEndPnl != null) {
+                            rangeEndPnl.assetPnlDisplay - rangeStartPnl.assetPnlDisplay
+                        } else if (firstPnl != null && activePnl != null) {
+                            activePnl.assetPnlDisplay - firstPnl.assetPnlDisplay
+                        } else {
+                            activePnl?.assetPnlDisplay ?: movement.latestAssetPnlDisplay
+                        }
+                        val fxPnlVal = if (rangeStartPnl != null && rangeEndPnl != null) {
+                            rangeEndPnl.fxPnlDisplay - rangeStartPnl.fxPnlDisplay
+                        } else if (firstPnl != null && activePnl != null) {
+                            activePnl.fxPnlDisplay - firstPnl.fxPnlDisplay
+                        } else {
+                            activePnl?.fxPnlDisplay ?: movement.latestFxPnlDisplay
+                        }
+                        val hasFxAttribution = kotlin.math.abs(fxPnlVal) > 0.005 ||
+                            kotlin.math.abs(movement.latestFxPnlDisplay) > 0.005 ||
+                            movement.pnlTimeline.any { kotlin.math.abs(it.fxPnlDisplay) > 0.005 }
                         val isPositive = pnlVal >= 0.0
                         val lineColor = if (isPositive) wealthColors.gain else wealthColors.loss
 
@@ -636,6 +653,46 @@ fun MovementScreen(
                                     color = if (realVal >= 0.0) wealthColors.gain else wealthColors.loss,
                                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                                 )
+                            }
+                            if (hasFxAttribution) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                    modifier = Modifier.testTag("movement_asset_pnl_chip")
+                                ) {
+                                    Text(
+                                        text = "${if (isRanging) "Asset Δ" else "Asset P&L"}: ${
+                                            CurrencyFormatter.formatCompact(
+                                                amount = assetPnlVal,
+                                                currencyCode = dashboard.displayCurrency.code,
+                                                isHidden = dashboard.isBalanceHidden,
+                                                showSign = true
+                                            )
+                                        }",
+                                        style = NumericTextStyles.subAmount,
+                                        color = if (assetPnlVal >= 0.0) wealthColors.gain else wealthColors.loss,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                    modifier = Modifier.testTag("movement_fx_pnl_chip")
+                                ) {
+                                    Text(
+                                        text = "${if (isRanging) "FX Δ" else "FX P&L"}: ${
+                                            CurrencyFormatter.formatCompact(
+                                                amount = fxPnlVal,
+                                                currencyCode = dashboard.displayCurrency.code,
+                                                isHidden = dashboard.isBalanceHidden,
+                                                showSign = true
+                                            )
+                                        }",
+                                        style = NumericTextStyles.subAmount,
+                                        color = if (fxPnlVal >= 0.0) wealthColors.gain else wealthColors.loss,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                    )
+                                }
                             }
                         }
 

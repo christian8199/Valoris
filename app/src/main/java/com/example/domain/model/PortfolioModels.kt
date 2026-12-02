@@ -140,6 +140,9 @@ data class ValuedHolding(
     val unrealizedGainPercent: Double?,
     val unrealizedFxGainDisplay: Double? = null,
     val unrealizedAssetGainDisplay: Double? = null,
+    val unrealizedFxGainPercent: Double? = null,
+    val unrealizedAssetGainPercent: Double? = null,
+    val avgBuyFxRateToDisplay: Double? = null,
     val portfolioWeightPercent: Double,
     val fxRateToDisplay: Double,
     val quoteStatus: QuoteStatus,
@@ -207,6 +210,8 @@ data class PortfolioDashboardData(
     val totalUnrealizedGainPercent: Double?,
     val totalUnrealizedFxGainDisplay: Double? = null,
     val totalUnrealizedAssetGainDisplay: Double? = null,
+    val totalUnrealizedFxGainPercent: Double? = null,
+    val totalUnrealizedAssetGainPercent: Double? = null,
     val valuedHoldings: List<ValuedHolding>,
     val allocationSlices: List<AllocationSlice>,
     val fxRatesList: List<FxRateDisplay>,
@@ -288,6 +293,8 @@ data class PnlTimelinePoint(
     val totalReturnDisplay: Double,
     val unrealizedDisplay: Double,
     val realizedDisplay: Double,
+    val assetPnlDisplay: Double = 0.0,
+    val fxPnlDisplay: Double = 0.0,
     val twrFactorAtPoint: Double = 1.0,
     val bucketFactor: Double = 1.0
 )
@@ -327,6 +334,8 @@ data class PortfolioMovementData(
     val latestTotalReturnDisplay: Double = 0.0,
     val latestUnrealizedPnlDisplay: Double = 0.0,
     val latestRealizedPnlDisplay: Double = 0.0,
+    val latestAssetPnlDisplay: Double = 0.0,
+    val latestFxPnlDisplay: Double = 0.0,
     val latestReturnPercent: Double = 0.0,
     val isLoading: Boolean = false,
     val errorMessage: String? = null

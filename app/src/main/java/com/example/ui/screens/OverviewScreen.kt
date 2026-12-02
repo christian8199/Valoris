@@ -408,20 +408,79 @@ fun OverviewScreen(
                                 val fxGain = dashboard.totalUnrealizedFxGainDisplay
                                 val assetColor = if (assetGain >= 0.0) wealthColors.heroBadgeGain else wealthColors.heroBadgeLoss
                                 val fxColor = if (fxGain >= 0.0) wealthColors.heroBadgeGain else wealthColors.heroBadgeLoss
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                                val assetPctSuffix = dashboard.totalUnrealizedAssetGainPercent?.let {
+                                    " (${CurrencyFormatter.formatPercent(it)})"
+                                } ?: ""
+                                val fxPctSuffix = dashboard.totalUnrealizedFxGainPercent?.let {
+                                    " (${CurrencyFormatter.formatPercent(it)})"
+                                } ?: ""
+
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = wealthColors.heroBadgeSurface,
+                                    modifier = Modifier.testTag("hero_asset_pnl_badge")
                                 ) {
-                                    Text(
-                                        text = "Asset Price: ${CurrencyFormatter.formatCompact(assetGain, dashboard.displayCurrency.code, dashboard.isBalanceHidden, showSign = true)}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = assetColor
-                                    )
-                                    Text(
-                                        text = "FX Exchange Gain: ${CurrencyFormatter.formatCompact(fxGain, dashboard.displayCurrency.code, dashboard.isBalanceHidden, showSign = true)}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = fxColor
-                                    )
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "Asset P&L",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = wealthColors.onHeroCardMuted,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                        Text(
+                                            text = "${
+                                                CurrencyFormatter.formatCompact(
+                                                    amount = assetGain,
+                                                    currencyCode = dashboard.displayCurrency.code,
+                                                    isHidden = dashboard.isBalanceHidden,
+                                                    showSign = true
+                                                )
+                                            }$assetPctSuffix",
+                                            style = NumericTextStyles.badge,
+                                            color = assetColor,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = wealthColors.heroBadgeSurface,
+                                    modifier = Modifier.testTag("hero_fx_pnl_badge")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "FX P&L",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = wealthColors.onHeroCardMuted,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                        Text(
+                                            text = "${
+                                                CurrencyFormatter.formatCompact(
+                                                    amount = fxGain,
+                                                    currencyCode = dashboard.displayCurrency.code,
+                                                    isHidden = dashboard.isBalanceHidden,
+                                                    showSign = true
+                                                )
+                                            }$fxPctSuffix",
+                                            style = NumericTextStyles.badge,
+                                            color = fxColor,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
                                 }
                             }
 

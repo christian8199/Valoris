@@ -404,7 +404,6 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
             }
             try {
                 val result = repository.refreshAllMarketData()
-                com.example.widget.WidgetRefreshHelper.enqueueRefresh(getApplication())
                 if (!silent) {
                     val msg = result.errorMessage ?: "Live rates & quotes updated"
                     _snackbarEvents.emit(msg)
@@ -438,21 +437,18 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
     fun setDisplayCurrency(currency: SupportedCurrency) {
         viewModelScope.launch {
             repository.setDisplayCurrency(currency)
-            com.example.widget.WidgetRefreshHelper.enqueueRefresh(getApplication())
         }
     }
 
     fun toggleBalanceHidden() {
         viewModelScope.launch {
             repository.toggleBalanceHidden()
-            com.example.widget.WidgetRefreshHelper.enqueueRefresh(getApplication())
         }
     }
 
     fun setBalanceHidden(hidden: Boolean) {
         viewModelScope.launch {
             repository.setBalanceHidden(hidden)
-            com.example.widget.WidgetRefreshHelper.enqueueRefresh(getApplication())
         }
     }
 
@@ -465,14 +461,12 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
     fun setThemeMode(mode: ThemeMode) {
         viewModelScope.launch {
             repository.setThemeMode(mode)
-            com.example.widget.WidgetRefreshHelper.enqueueRefresh(getApplication())
         }
     }
 
     fun setUseCompactNumbers(compact: Boolean) {
         viewModelScope.launch {
             repository.setUseCompactNumbers(compact)
-            com.example.widget.WidgetRefreshHelper.enqueueRefresh(getApplication())
         }
     }
 
@@ -485,14 +479,12 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
     fun setUseMoneyWeightedReturn(useMwr: Boolean) {
         viewModelScope.launch {
             repository.setUseMoneyWeightedReturn(useMwr)
-            com.example.widget.WidgetRefreshHelper.enqueueRefresh(getApplication())
         }
     }
 
     fun setShowExtendedHoursPrice(show: Boolean) {
         viewModelScope.launch {
             repository.setShowExtendedHoursPrice(show)
-            com.example.widget.WidgetRefreshHelper.enqueueRefresh(getApplication())
         }
     }
 
@@ -737,7 +729,6 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             try {
                 repository.saveHolding(holding, deductFromCash = deductFromCash)
-                com.example.widget.WidgetRefreshHelper.enqueueRefresh(getApplication())
                 _snackbarEvents.emit("Saved ${holding.symbol.uppercase()}")
             } catch (e: CancellationException) {
                 throw e
@@ -764,7 +755,6 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
                     buyDateMillis = buyDateMillis,
                     deductFromCash = deductFromCash
                 )
-                com.example.widget.WidgetRefreshHelper.enqueueRefresh(getApplication())
                 _snackbarEvents.emit("Added new buy to $symbol")
             } catch (e: CancellationException) {
                 throw e
@@ -792,7 +782,6 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
                     conversionDateMillis = conversionDateMillis,
                     note = note
                 )
-                com.example.widget.WidgetRefreshHelper.enqueueRefresh(getApplication())
                 _snackbarEvents.emit("Converted $fromAmount $fromCurrency to ${toCurrency.uppercase()}")
             } catch (e: CancellationException) {
                 throw e
@@ -819,7 +808,6 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
                     sellDateMillis = sellDateMillis
                 ) ?: return@launch
 
-                com.example.widget.WidgetRefreshHelper.enqueueRefresh(getApplication())
 
                 if (result.soldAll && _detailState.value?.holdingId == holdingId) {
                     detailChartJob?.cancel()
@@ -858,7 +846,6 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             try {
                 repository.deleteTransaction(transactionId)
-                com.example.widget.WidgetRefreshHelper.enqueueRefresh(getApplication())
                 _snackbarEvents.emit("Deleted $symbol transaction and updated holding")
             } catch (e: CancellationException) {
                 throw e
@@ -882,7 +869,6 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
                         accountLabel = if (preset.assetClass == AssetClass.CASH) "Primary Account" else "Portfolio"
                     )
                 )
-                com.example.widget.WidgetRefreshHelper.enqueueRefresh(getApplication())
                 _snackbarEvents.emit("Added ${preset.name}")
             } catch (e: CancellationException) {
                 throw e
@@ -896,7 +882,6 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             try {
                 repository.deleteHolding(holdingId)
-                com.example.widget.WidgetRefreshHelper.enqueueRefresh(getApplication())
                 if (_detailState.value?.holdingId == holdingId) {
                     detailChartJob?.cancel()
                     _detailState.value = null

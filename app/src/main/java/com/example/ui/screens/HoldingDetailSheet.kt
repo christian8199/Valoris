@@ -517,6 +517,8 @@ fun HoldingDetailSheet(
                     item.unrealizedGainDisplay?.let { gain ->
                         val isPnlGain = gain >= 0.0
                         val costBasisDisplay = item.totalValueDisplay - gain
+                        val isCash = item.holding.assetClass == AssetClass.CASH
+                        val isForeignCurrency = !item.holding.nativeCurrency.equals(displayCurrency.code, ignoreCase = true)
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         DetailMetricRow(
                             label = "Total Cost Basis",
@@ -528,7 +530,7 @@ fun HoldingDetailSheet(
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         DetailMetricRow(
-                            label = "Unrealized P&L (${if (useMoneyWeightedReturn) "MWR" else "Cost"})",
+                            label = if (isCash) "Total FX P&L" else "Unrealized P&L (${if (useMoneyWeightedReturn) "MWR" else "Cost"})",
                             value = "${
                                 CurrencyFormatter.formatAmount(
                                     gain,
@@ -539,30 +541,133 @@ fun HoldingDetailSheet(
                             } (${CurrencyFormatter.formatPercent(item.unrealizedGainPercent ?: 0.0)})",
                             valueColor = if (isPnlGain) wealthColors.gain else wealthColors.loss
                         )
-                        if (item.holding.nativeCurrency != displayCurrency.code && item.unrealizedAssetGainDisplay != null && item.unrealizedFxGainDisplay != null) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            val isAssetGain = item.unrealizedAssetGainDisplay >= 0.0
-                            DetailMetricRow(
-                                label = "  ├ Asset Price Gain",
-                                value = CurrencyFormatter.formatAmount(
-                                    item.unrealizedAssetGainDisplay,
-                                    displayCurrency.code,
-                                    isBalanceHidden,
-                                    showSign = true
-                                ),
-                                valueColor = if (isAssetGain) wealthColors.gain else wealthColors.loss
-                            )
-                            val isFxGain = item.unrealizedFxGainDisplay >= 0.0
-                            DetailMetricRow(
-                                label = "  └ FX Exchange Gain",
-                                value = CurrencyFormatter.formatAmount(
-                                    item.unrealizedFxGainDisplay,
-                                    displayCurrency.code,
-                                    isBalanceHidden,
-                                    showSign = true
-                                ),
-                                valueColor = if (isFxGain) wealthColors.gain else wealthColors.loss
-                            )
+                        if (isForeignCurrency && item.unrealizedAssetGainDisplay != null && item.unrealizedFxGainDisplay != null) {
+                            val assetGain = item.unrealizedAssetGainDisplay
+                            val fxGain = item.unrealizedFxGainDisplay
+                            val isAssetGain = assetGain >= 0.0
+                            val isFxGain = fxGain >= 0.0
+                            val assetColor = if (isAssetGain) wealthColors.gain else wealthColors.loss
+                            val fxColor = if (isFxGain) wealthColors.gain else wealthColors.loss
+
+                            Surface(
+                                shape = MaterialTheme.shapes.medium,
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("detail_pnl_attribution_card")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "P&L ATTRIBUTION (${item.holding.nativeCurrency} → ${displayCurrency.code})",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+
+                                    if (!isCash) {
+                                        val avgCostNative = item.holding.averageCostPerUnit
+                                        val nativeGain = if (avgCostNative != null && avgCostNative > 0.0) {
+                                            item.totalValueNative - (item.holding.quantity * avgCostNative)
+                                        } else null
+                                        val assetPctText = item.unrealizedAssetGainPercent?.let {
+                                            " (${CurrencyFormatter.formatPercent(it)})"
+                                        } ?: ""
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(0.48f)) {
+                                                Text(
+                                                    text = "Asset Price P&L",
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                if (nativeGain != null) {
+                                                    Text(
+                                                        text = "Native: ${
+                                                            CurrencyFormatter.formatAmount(
+                                                                nativeGain,
+                                                                item.holding.nativeCurrency,
+                                                                isBalanceHidden,
+                                                                showSign = true
+                                                            )
+                                                        }",
+                                                        style = NumericTextStyles.subAmount,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+                                            Text(
+                                                text = "${
+                                                    CurrencyFormatter.formatAmount(
+                                                        assetGain,
+                                                        displayCurrency.code,
+                                                        isBalanceHidden,
+                                                        showSign = true
+                                                    )
+                                                }$assetPctText",
+                                                style = NumericTextStyles.cardAmount,
+                                                fontWeight = FontWeight.Medium,
+                                                color = assetColor,
+                                                textAlign = TextAlign.End,
+                                                modifier = Modifier.weight(0.52f)
+                                            )
+                                        }
+
+                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    }
+
+                                    val fxPctText = item.unrealizedFxGainPercent?.let {
+                                        " (${CurrencyFormatter.formatPercent(it)})"
+                                    } ?: ""
+                                    val fxRateComparison = item.avgBuyFxRateToDisplay?.let { buyFx ->
+                                        "${CurrencyFormatter.formatAmount(buyFx, displayCurrency.code)} → ${
+                                            CurrencyFormatter.formatAmount(item.fxRateToDisplay, displayCurrency.code)
+                                        }"
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(0.48f)) {
+                                            Text(
+                                                text = "FX Exchange P&L",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            if (fxRateComparison != null) {
+                                                Text(
+                                                    text = "FX: $fxRateComparison",
+                                                    style = NumericTextStyles.subAmount,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = "${
+                                                CurrencyFormatter.formatAmount(
+                                                    fxGain,
+                                                    displayCurrency.code,
+                                                    isBalanceHidden,
+                                                    showSign = true
+                                                )
+                                            }$fxPctText",
+                                            style = NumericTextStyles.cardAmount,
+                                            fontWeight = FontWeight.Medium,
+                                            color = fxColor,
+                                            textAlign = TextAlign.End,
+                                            modifier = Modifier.weight(0.52f)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                     if (item.holding.buyDateMillis != null) {

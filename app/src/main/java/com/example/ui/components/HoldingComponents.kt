@@ -130,6 +130,36 @@ fun HoldingLedgerCard(
             null
         }
     }
+    val pnlAttributionText = remember(
+        showPnlOnCards,
+        isCash,
+        holding.nativeCurrency,
+        item.unrealizedAssetGainDisplay,
+        item.unrealizedFxGainDisplay,
+        displayCurrency.code,
+        isBalanceHidden
+    ) {
+        val assetGain = item.unrealizedAssetGainDisplay
+        val fxGain = item.unrealizedFxGainDisplay
+        val isForeign = !holding.nativeCurrency.equals(displayCurrency.code, ignoreCase = true)
+        if (!isCash && isForeign && showPnlOnCards && assetGain != null && fxGain != null) {
+            val assetTxt = CurrencyFormatter.formatCompact(
+                amount = assetGain,
+                currencyCode = displayCurrency.code,
+                isHidden = isBalanceHidden,
+                showSign = true
+            )
+            val fxTxt = CurrencyFormatter.formatCompact(
+                amount = fxGain,
+                currencyCode = displayCurrency.code,
+                isHidden = isBalanceHidden,
+                showSign = true
+            )
+            "Asset $assetTxt · FX $fxTxt"
+        } else {
+            null
+        }
+    }
 
     val cashWeightText = remember(isCash, item.portfolioWeightPercent) {
         if (isCash) "${CurrencyFormatter.formatOneDecimal(item.portfolioWeightPercent)}% weight" else ""
@@ -344,6 +374,15 @@ fun HoldingLedgerCard(
                             maxLines = 1,
                             softWrap = false
                         )
+                        if (pnlAttributionText != null) {
+                            Text(
+                                text = pnlAttributionText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                     }
                 } else {
                     Text(

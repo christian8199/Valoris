@@ -875,14 +875,59 @@ private fun Modifier.chartScrubGestures(
 
 private fun buildSmoothPath(xs: FloatArray, ys: FloatArray, count: Int): Path {
     return Path().apply {
+        if (count <= 0) return@apply
         moveTo(xs[0], ys[0])
-        for (i in 1 until count) {
-            val prevX = xs[i - 1]
-            val prevY = ys[i - 1]
-            val currX = xs[i]
-            val currY = ys[i]
-            val midX = (prevX + currX) * 0.5f
-            cubicTo(midX, prevY, midX, currY, currX, currY)
+        if (count == 1) return@apply
+        if (count == 2) {
+            lineTo(xs[1], ys[1])
+            return@apply
+        }
+
+        val segCount = count - 1
+        val d = FloatArray(segCount)
+        for (i in 0 until segCount) {
+            val dx = (xs[i + 1] - xs[i]).coerceAtLeast(1e-4f)
+            d[i] = (ys[i + 1] - ys[i]) / dx
+        }
+
+        val m = FloatArray(count)
+        m[0] = d[0]
+        m[count - 1] = d[segCount - 1]
+        for (i in 1 until segCount) {
+            if (d[i - 1] * d[i] <= 0f) {
+                m[i] = 0f
+            } else {
+                val sum = d[i - 1] + d[i]
+                m[i] = if (abs(sum) > 1e-6f) (2f * d[i - 1] * d[i]) / sum else 0f
+            }
+        }
+
+        for (i in 0 until segCount) {
+            if (abs(d[i]) < 1e-6f) {
+                m[i] = 0f
+                m[i + 1] = 0f
+            } else {
+                val alpha = m[i] / d[i]
+                val beta = m[i + 1] / d[i]
+                val magSq = alpha * alpha + beta * beta
+                if (magSq > 9f) {
+                    val tau = 3f / kotlin.math.sqrt(magSq)
+                    m[i] = tau * alpha * d[i]
+                    m[i + 1] = tau * beta * d[i]
+                }
+            }
+        }
+
+        for (i in 0 until segCount) {
+            val h = (xs[i + 1] - xs[i]) / 3f
+            cubicTo(
+                xs[i] + h,
+                ys[i] + m[i] * h,
+                xs[i + 1] - h,
+                ys[i + 1] - m[i + 1] * h,
+                xs[i + 1],
+                ys[i + 1]
+            )
         }
     }
 }

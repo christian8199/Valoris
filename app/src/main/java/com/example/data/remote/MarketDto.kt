@@ -64,7 +64,8 @@ data class YahooIndicators(
 
 @JsonClass(generateAdapter = true)
 data class YahooQuoteIndicator(
-    val close: List<Double?>?
+    val open: List<Double?>? = null,
+    val close: List<Double?>? = null
 )
 
 @JsonClass(generateAdapter = true)

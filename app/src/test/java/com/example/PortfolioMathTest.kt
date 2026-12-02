@@ -1130,4 +1130,297 @@ class PortfolioMathTest {
             )
         )
     }
+
+    @Test
+    fun foreign_stock_valuation_and_mwr_account_for_historical_fx_and_separate_asset_vs_fx_pnl() {
+        val dayMs = 86_400_000L
+        val buyMs = 1_790_000_000_000L
+        val nowMs = buyMs + 30 * dayMs
+        val buySec = buyMs / 1000L
+
+        val liveRates = mapOf("USD" to 1.0, "IDR" to 16_000.0)
+        val historicalFx = mapOf(
+            "IDR" to listOf(
+                com.example.domain.model.HistoricalPoint(buySec, 15_000.0),
+                com.example.domain.model.HistoricalPoint(buySec + 86_400L, 15_500.0),
+                com.example.domain.model.HistoricalPoint(nowMs / 1000L, 16_000.0)
+            )
+        )
+
+        val holding = com.example.domain.model.Holding(
+            id = 10L,
+            symbol = "VOO",
+            name = "Vanguard S&P 500 ETF",
+            assetClass = com.example.domain.model.AssetClass.ETF,
+            quantity = 10.0,
+            unitType = UnitType.SHARES,
+            averageCostPerUnit = 100.0,
+            nativeCurrency = "USD",
+            buyDateMillis = buyMs,
+            updatedAt = nowMs
+        )
+        val buyTx = com.example.data.local.TransactionEntity(
+            id = 1L,
+            holdingId = 10L,
+            symbol = "VOO",
+            assetName = "Vanguard S&P 500 ETF",
+            assetClass = "ETF",
+            type = "BUY",
+            quantity = 10.0,
+            unitType = "SHARES",
+            unitPriceNative = 100.0,
+            totalAmountNative = 1_000.0,
+            nativeCurrency = "USD",
+            timestampMillis = buyMs
+        )
+        val quote = com.example.data.local.CachedQuoteEntity(
+            symbol = "VOO",
+            priceNative = 110.0,
+            previousCloseNative = 109.0,
+            currency = "USD",
+            dayChangePercent = 0.92,
+            marketState = "REGULAR",
+            displayName = "Vanguard S&P 500 ETF",
+            sparklineCsv = "",
+            fetchedAt = nowMs
+        )
+
+        val valued = com.example.data.repository.PortfolioRepository.evaluateValuedHolding(
+            holding = holding,
+            cachedQuote = quote,
+            latestFxAt = nowMs,
+            displayCurrency = com.example.domain.model.SupportedCurrency.IDR,
+            showExtendedHoursPrice = false,
+            ratesPerUsd = liveRates,
+            nowMillis = nowMs,
+            holdingTransactions = listOf(buyTx),
+            historicalFxRatesPerUsd = historicalFx
+        )
+
+        // Cost = $1,000 * Rp15,000 = Rp15,000,000; Live = $1,100 * Rp16,000 = Rp17,600,000
+        assertEquals(17_600_000.0, valued.totalValueDisplay, 0.01)
+        assertEquals(2_600_000.0, valued.unrealizedGainDisplay!!, 0.01)
+        assertEquals(1_600_000.0, valued.unrealizedAssetGainDisplay!!, 0.01)
+        assertEquals(1_000_000.0, valued.unrealizedFxGainDisplay!!, 0.01)
+        assertEquals(
+            valued.unrealizedGainDisplay ?: 0.0,
+            (valued.unrealizedAssetGainDisplay ?: 0.0) + (valued.unrealizedFxGainDisplay ?: 0.0),
+            0.01
+        )
+        assertEquals(10.0, valued.unrealizedAssetGainPercent!!, 0.001)
+        assertEquals(((16_000.0 - 15_000.0) / 15_000.0) * 100.0, valued.unrealizedFxGainPercent!!, 0.001)
+        assertEquals(15_000.0, valued.avgBuyFxRateToDisplay!!, 0.01)
+
+        val mwrPct = com.example.data.repository.PortfolioRepository.calculateHoldingMwrPercent(
+            holding = valued.holding,
+            holdingTransactions = listOf(buyTx),
+            currentUnitQuoteNative = valued.unitQuoteNative,
+            fallbackSimplePercent = valued.unrealizedGainPercent,
+            displayCurrency = com.example.domain.model.SupportedCurrency.IDR,
+            ratesPerUsd = liveRates,
+            historicalFxRatesPerUsd = historicalFx
+        )
+        assertEquals((2_600_000.0 / 15_000_000.0) * 100.0, mwrPct!!, 0.001)
+    }
+
+    @Test
+    fun foreign_cash_holding_tracks_fx_gain_only() {
+        val buyMs = 1_790_000_000_000L
+        val nowMs = buyMs + 10 * 86_400_000L
+        val buySec = buyMs / 1000L
+
+        val liveRates = mapOf("USD" to 1.0, "IDR" to 16_000.0)
+        val historicalFx = mapOf(
+            "IDR" to listOf(
+                com.example.domain.model.HistoricalPoint(buySec, 15_000.0),
+                com.example.domain.model.HistoricalPoint(nowMs / 1000L, 16_000.0)
+            )
+        )
+
+        val usdCash = com.example.domain.model.Holding(
+            id = 20L,
+            symbol = "CASH-USD",
+            name = "US Dollar",
+            assetClass = com.example.domain.model.AssetClass.CASH,
+            quantity = 1_000.0,
+            unitType = UnitType.CURRENCY_UNIT,
+            averageCostPerUnit = null,
+            nativeCurrency = "USD",
+            buyDateMillis = buyMs,
+            updatedAt = nowMs
+        )
+
+        val valued = com.example.data.repository.PortfolioRepository.evaluateValuedHolding(
+            holding = usdCash,
+            cachedQuote = null,
+            latestFxAt = nowMs,
+            displayCurrency = com.example.domain.model.SupportedCurrency.IDR,
+            showExtendedHoursPrice = false,
+            ratesPerUsd = liveRates,
+            nowMillis = nowMs,
+            holdingTransactions = emptyList(),
+            historicalFxRatesPerUsd = historicalFx
+        )
+
+        assertEquals(16_000_000.0, valued.totalValueDisplay, 0.01)
+        assertEquals(1_000_000.0, valued.unrealizedGainDisplay!!, 0.01)
+        assertEquals(1_000_000.0, valued.unrealizedFxGainDisplay!!, 0.01)
+        assertEquals(0.0, valued.unrealizedAssetGainDisplay!!, 0.01)
+        assertEquals(((16_000.0 - 15_000.0) / 15_000.0) * 100.0, valued.unrealizedFxGainPercent!!, 0.001)
+        assertEquals(15_000.0, valued.avgBuyFxRateToDisplay!!, 0.01)
+    }
+
+    @Test
+    fun dual_movement_timeline_accounts_for_fx_and_separates_asset_and_fx_pnl() {
+        val daySec = 86_400L
+        val b0 = 20_000L * daySec
+        val b1 = b0 + daySec
+        val b2 = b0 + 2 * daySec
+        val buckets = listOf(b0, b1, b2)
+
+        val txs = listOf(
+            com.example.domain.model.AssetTransaction(
+                id = 1L,
+                symbol = "VOO",
+                assetName = "Vanguard S&P 500 ETF",
+                assetClass = com.example.domain.model.AssetClass.ETF,
+                type = com.example.domain.model.TransactionType.BUY,
+                quantity = 10.0,
+                unitType = UnitType.SHARES,
+                unitPriceNative = 100.0,
+                totalAmountNative = 1_000.0,
+                nativeCurrency = "USD",
+                timestampMillis = b0 * 1000L
+            ),
+            com.example.domain.model.AssetTransaction(
+                id = 2L,
+                symbol = "VOO",
+                assetName = "Vanguard S&P 500 ETF",
+                assetClass = com.example.domain.model.AssetClass.ETF,
+                type = com.example.domain.model.TransactionType.SELL,
+                quantity = 5.0,
+                unitType = UnitType.SHARES,
+                unitPriceNative = 120.0,
+                totalAmountNative = 600.0,
+                nativeCurrency = "USD",
+                realizedPnlNative = 100.0,
+                depositedToCash = false,
+                timestampMillis = b2 * 1000L
+            )
+        )
+
+        val history = mapOf(
+            "VOO" to listOf(
+                com.example.domain.model.HistoricalPoint(b0, 100.0),
+                com.example.domain.model.HistoricalPoint(b1, 110.0),
+                com.example.domain.model.HistoricalPoint(b2, 120.0)
+            )
+        )
+        val historicalFx = mapOf(
+            "IDR" to listOf(
+                com.example.domain.model.HistoricalPoint(b0, 15_000.0),
+                com.example.domain.model.HistoricalPoint(b1, 15_500.0),
+                com.example.domain.model.HistoricalPoint(b2, 16_000.0)
+            )
+        )
+        val liveRates = mapOf("USD" to 1.0, "IDR" to 16_000.0)
+
+        val result = com.example.data.repository.PortfolioRepository.computeDualMovementTimelines(
+            buckets = buckets,
+            bucketSeconds = daySec,
+            nowMillis = (b2 + daySec) * 1000L,
+            transactions = txs,
+            currentHoldings = emptyList(),
+            historicalPricesBySymbol = history,
+            cachedQuotePriceBySymbol = mapOf("VOO" to 120.0),
+            effectiveCurrencyBySymbol = mapOf("VOO" to "USD"),
+            fxRates = liveRates,
+            displayCurrency = com.example.domain.model.SupportedCurrency.IDR,
+            respectBuyDates = true,
+            useMoneyWeightedReturn = true,
+            historicalFxRatesPerUsd = historicalFx
+        )
+
+        // b0: bought 10 @ $100 @ Rp15,000 -> price $100, fx 15,000 => 0 P&L
+        assertEquals(0.0, result.pnlTimeline[0].totalReturnDisplay, 0.01)
+
+        // b1: 10 sh @ $110 @ Rp15,500 = Rp17,050,000 vs cost Rp15,000,000 => total +Rp2,050,000
+        // Asset P&L = $100 * Rp15,500 = Rp1,550,000; FX P&L = $1,000 * (15,500 - 15,000) = Rp500,000
+        assertEquals(2_050_000.0, result.pnlTimeline[1].totalReturnDisplay, 0.01)
+        assertEquals(1_550_000.0, result.pnlTimeline[1].assetPnlDisplay, 0.01)
+        assertEquals(500_000.0, result.pnlTimeline[1].fxPnlDisplay, 0.01)
+
+        // b2: sold 5 @ $120 @ Rp16,000 = Rp9,600,000 vs cost Rp7,500,000 => realized +Rp2,100,000 (Asset Rp1,600,000 + FX Rp500,000)
+        //     remaining 5 @ $120 @ Rp16,000 = Rp9,600,000 vs cost Rp7,500,000 => unrealized +Rp2,100,000 (Asset Rp1,600,000 + FX Rp500,000)
+        //     total = Rp4,200,000 (Asset Rp3,200,000 + FX Rp1,000,000)
+        assertEquals(2_100_000.0, result.latestRealizedPnlDisplay, 0.01)
+        assertEquals(2_100_000.0, result.latestUnrealizedPnlDisplay, 0.01)
+        assertEquals(4_200_000.0, result.latestTotalReturnDisplay, 0.01)
+        assertEquals(3_200_000.0, result.latestAssetPnlDisplay, 0.01)
+        assertEquals(1_000_000.0, result.latestFxPnlDisplay, 0.01)
+
+        result.pnlTimeline.forEach { pt ->
+            assertEquals(pt.totalReturnDisplay, pt.assetPnlDisplay + pt.fxPnlDisplay, 0.01)
+        }
+    }
+
+    @Test
+    fun lookup_historical_rate_smooths_linearly_between_daily_open_points_and_live_rate() {
+        val daySec = 86_400L
+        val d0 = 20_000L * daySec
+        val d1 = d0 + daySec
+        val nowSec = d1 + daySec
+
+        val historicalFx = mapOf(
+            "IDR" to listOf(
+                com.example.domain.model.HistoricalPoint(d0, 15_000.0),
+                com.example.domain.model.HistoricalPoint(d1, 15_600.0)
+            )
+        )
+        val liveFallback = mapOf("USD" to 1.0, "IDR" to 16_000.0)
+
+        // Exact daily open points
+        assertEquals(
+            15_000.0,
+            com.example.data.repository.PortfolioRepository.lookupHistoricalRatePerUsd("IDR", d0, historicalFx, liveFallback, nowSec),
+            0.01
+        )
+        // Midday (12h) between d0 (15,000) and d1 (15,600) => smoothed to 15,300
+        assertEquals(
+            15_300.0,
+            com.example.data.repository.PortfolioRepository.lookupHistoricalRatePerUsd("IDR", d0 + 43_200L, historicalFx, liveFallback, nowSec),
+            0.01
+        )
+        // Quarter-day (6h) between d0 and d1 => 15,150
+        assertEquals(
+            15_150.0,
+            com.example.data.repository.PortfolioRepository.lookupHistoricalRatePerUsd("IDR", d0 + 21_600L, historicalFx, liveFallback, nowSec),
+            0.01
+        )
+        // Halfway between last daily open d1 (15,600) and live rate at nowSec (16,000) => 15,800
+        assertEquals(
+            15_800.0,
+            com.example.data.repository.PortfolioRepository.lookupHistoricalRatePerUsd("IDR", d1 + 43_200L, historicalFx, liveFallback, nowSec),
+            0.01
+        )
+        // At nowSec => exact live rate (16,000)
+        assertEquals(
+            16_000.0,
+            com.example.data.repository.PortfolioRepository.lookupHistoricalRatePerUsd("IDR", nowSec, historicalFx, liveFallback, nowSec),
+            0.01
+        )
+    }
+
+    @Test
+    fun historical_fx_inversion_detector_flags_inverted_pairs_only() {
+        assertTrue(com.example.data.repository.PortfolioRepository.isHistoricalFxLikelyInverted("EUR", 1.08))
+        assertEquals(false, com.example.data.repository.PortfolioRepository.isHistoricalFxLikelyInverted("EUR", 0.92))
+        assertTrue(com.example.data.repository.PortfolioRepository.isHistoricalFxLikelyInverted("GBP", 1.27))
+        assertEquals(false, com.example.data.repository.PortfolioRepository.isHistoricalFxLikelyInverted("GBP", 0.79))
+        assertTrue(com.example.data.repository.PortfolioRepository.isHistoricalFxLikelyInverted("AUD", 0.65))
+        assertEquals(false, com.example.data.repository.PortfolioRepository.isHistoricalFxLikelyInverted("AUD", 1.53))
+        assertEquals(false, com.example.data.repository.PortfolioRepository.isHistoricalFxLikelyInverted("IDR", 16_000.0))
+        assertEquals(false, com.example.data.repository.PortfolioRepository.isHistoricalFxLikelyInverted("SGD", 1.35))
+        assertEquals(false, com.example.data.repository.PortfolioRepository.isHistoricalFxLikelyInverted("USD", 1.0))
+    }
 }

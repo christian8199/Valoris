@@ -380,9 +380,25 @@ fun SellHoldingSheet(
                         }
 
                         sellOutcome.realizedGainNative?.let { gainNative ->
-                            val isGain = gainNative >= 0.0
+                            val isForeign = !holding.nativeCurrency.equals(displayCurrency.code, ignoreCase = true)
+                            val buyFx = target.avgBuyFxRateToDisplay ?: target.fxRateToDisplay
+                            val avgCost = holding.averageCostPerUnit ?: 0.0
+                            val clampedSell = sellQty.coerceIn(0.0, holding.quantity)
+                            val costSoldDisplay = clampedSell * avgCost * buyFx
+                            val assetGainDisplay = gainNative * target.fxRateToDisplay
+                            val totalGainDisplay = if (isForeign && costSoldDisplay > 0.0) {
+                                (sellOutcome.proceedsNative * target.fxRateToDisplay) - costSoldDisplay
+                            } else {
+                                assetGainDisplay
+                            }
+                            val fxGainDisplay = totalGainDisplay - assetGainDisplay
+                            val totalGainPct = if (isForeign && costSoldDisplay > 0.0) {
+                                (totalGainDisplay / costSoldDisplay) * 100.0
+                            } else {
+                                sellOutcome.realizedGainPercent ?: 0.0
+                            }
+                            val isGain = totalGainDisplay >= 0.0
                             val gainColor = if (isGain) wealthColors.gain else wealthColors.loss
-                            val gainDisplay = gainNative * target.fxRateToDisplay
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -392,15 +408,55 @@ fun SellHoldingSheet(
                                 Text(
                                     text = "${
                                         CurrencyFormatter.formatAmount(
-                                            gainDisplay,
+                                            totalGainDisplay,
                                             displayCurrency.code,
                                             showSign = true
                                         )
-                                    } (${CurrencyFormatter.formatPercent(sellOutcome.realizedGainPercent ?: 0.0)})",
+                                    } (${CurrencyFormatter.formatPercent(totalGainPct)})",
                                     style = NumericTextStyles.cardAmount,
                                     fontWeight = FontWeight.Bold,
                                     color = gainColor
                                 )
+                            }
+                            if (isForeign && kotlin.math.abs(fxGainDisplay) > 0.005) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "  ├ Asset Price",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = CurrencyFormatter.formatAmount(
+                                            assetGainDisplay,
+                                            displayCurrency.code,
+                                            showSign = true
+                                        ),
+                                        style = NumericTextStyles.subAmount,
+                                        color = if (assetGainDisplay >= 0.0) wealthColors.gain else wealthColors.loss
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "  └ FX Exchange",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = CurrencyFormatter.formatAmount(
+                                            fxGainDisplay,
+                                            displayCurrency.code,
+                                            showSign = true
+                                        ),
+                                        style = NumericTextStyles.subAmount,
+                                        color = if (fxGainDisplay >= 0.0) wealthColors.gain else wealthColors.loss
+                                    )
+                                }
                             }
                         }
                     }
