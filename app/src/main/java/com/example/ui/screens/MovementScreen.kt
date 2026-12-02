@@ -63,6 +63,7 @@ import com.example.ui.components.InteractiveTotalMovementChart
 import com.example.ui.components.MultiAssetComparisonChart
 import com.example.ui.components.comparisonPalette
 import com.example.ui.components.computeNormalizedRangePercent
+import com.example.ui.components.isBaselineVisibleInChart
 import com.example.ui.theme.LocalWealthColors
 import com.example.ui.theme.NumericTextStyles
 import com.example.util.CurrencyFormatter
@@ -782,8 +783,11 @@ fun MovementScreen(
                     }
 
                     movement.extendedHoursOverlay?.let { overlay ->
-                        val hasBaseline = overlay.regularCloseBaselineValue != null
-                        if (!isPnlMode && hasBaseline) {
+                        val hasVisibleBaseline = isBaselineVisibleInChart(
+                            points = movement.totalTimeline,
+                            baseline = overlay.regularCloseBaselineValue
+                        )
+                        if (!isPnlMode && hasVisibleBaseline) {
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
                                 text = "Dashed line: average cost (value without return)",

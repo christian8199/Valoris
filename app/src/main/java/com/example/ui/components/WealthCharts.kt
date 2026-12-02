@@ -257,6 +257,30 @@ fun TrendAreaChart(
     )
 }
 
+fun computeChartValueBounds(points: List<HistoricalPoint>): Triple<Double, Double, Double> {
+    if (points.size < 2) return Triple(0.0, 0.0, 1.0)
+    var min = Double.MAX_VALUE
+    var max = -Double.MAX_VALUE
+    for (i in points.indices) {
+        val v = points[i].value
+        if (v < min) min = v
+        if (v > max) max = v
+    }
+    val rawSpan = max - min
+    return if (rawSpan > 1e-9) {
+        Triple(min, max, rawSpan)
+    } else {
+        val halfSpread = abs(max).coerceAtLeast(1.0) * 0.05
+        Triple(max - halfSpread, max + halfSpread, halfSpread * 2.0)
+    }
+}
+
+fun isBaselineVisibleInChart(points: List<HistoricalPoint>, baseline: Double?): Boolean {
+    if (baseline == null || !baseline.isFinite() || points.size < 2) return false
+    val (minVal, maxVal, _) = computeChartValueBounds(points)
+    return baseline in minVal..maxVal
+}
+
 @Composable
 fun InteractiveTotalMovementChart(
     points: List<HistoricalPoint>,
@@ -276,30 +300,8 @@ fun InteractiveTotalMovementChart(
     val regularCloseLineColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
     val crosshairColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
 
-    val (minVal, maxVal, rangeVal) = remember(points, showZeroBaseline, extendedHoursOverlay) {
-        if (points.size < 2) {
-            Triple(0.0, 0.0, 1.0)
-        } else {
-            var min = Double.MAX_VALUE
-            var max = -Double.MAX_VALUE
-            for (i in points.indices) {
-                val v = points[i].value
-                if (v < min) min = v
-                if (v > max) max = v
-            }
-            val baseline = extendedHoursOverlay?.regularCloseBaselineValue
-            if (baseline != null && baseline.isFinite()) {
-                if (baseline < min) min = baseline
-                if (baseline > max) max = baseline
-            }
-            val rawSpan = max - min
-            if (rawSpan > 1e-9) {
-                Triple(min, max, rawSpan)
-            } else {
-                val halfSpread = abs(max).coerceAtLeast(1.0) * 0.05
-                Triple(max - halfSpread, max + halfSpread, halfSpread * 2.0)
-            }
-        }
+    val (minVal, maxVal, rangeVal) = remember(points) {
+        computeChartValueBounds(points)
     }
 
     Box(

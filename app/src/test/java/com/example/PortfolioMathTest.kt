@@ -1912,5 +1912,25 @@ class PortfolioMathTest {
         assertEquals(900_000.0, valued.unrealizedGainDisplay!!, 0.01)
         assertEquals((900_000.0 / 14_000_000.0) * 100.0, valued.unrealizedGainPercent!!, 0.01)
     }
+
+    @Test
+    fun chart_bounds_ignore_off_range_avg_buy_price_baseline() {
+        val points = listOf(
+            com.example.domain.model.HistoricalPoint(1_000L, 1_520_000.0),
+            com.example.domain.model.HistoricalPoint(2_000L, 1_535_000.0),
+            com.example.domain.model.HistoricalPoint(3_000L, 1_540_000.0)
+        )
+        val (minVal, maxVal, rangeVal) = com.example.ui.components.computeChartValueBounds(points)
+        assertEquals(1_520_000.0, minVal, 0.01)
+        assertEquals(1_540_000.0, maxVal, 0.01)
+        assertEquals(20_000.0, rangeVal, 0.01)
+
+        // Avg buy price far below current curve must not stretch chart bounds or report visible
+        assertTrue(!com.example.ui.components.isBaselineVisibleInChart(points, 1_100_000.0))
+        // Avg buy price far above current curve must not stretch chart bounds or report visible
+        assertTrue(!com.example.ui.components.isBaselineVisibleInChart(points, 1_750_000.0))
+        // Avg buy price inside the curve range renders cleanly at its natural Y level
+        assertTrue(com.example.ui.components.isBaselineVisibleInChart(points, 1_530_000.0))
+    }
 }
 

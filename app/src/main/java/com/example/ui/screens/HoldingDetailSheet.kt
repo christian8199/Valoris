@@ -62,6 +62,7 @@ import com.example.ui.components.InteractiveTotalMovementChart
 import com.example.ui.components.MarketStateBadge
 import com.example.ui.components.colorForAssetClass
 import com.example.ui.components.iconForExtendedSession
+import com.example.ui.components.isBaselineVisibleInChart
 import com.example.ui.theme.LocalWealthColors
 import com.example.ui.theme.NumericTextStyles
 import com.example.ui.viewmodel.HoldingDetailState
@@ -454,18 +455,21 @@ fun HoldingDetailSheet(
                             }
                         }
                         if (detailState.extendedHoursOverlay != null) {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            val hasCostBaseline = detailState.extendedHoursOverlay.regularCloseBaselineValue != null
+                            val hasVisibleCostBaseline = isBaselineVisibleInChart(
+                                points = pts,
+                                baseline = detailState.extendedHoursOverlay.regularCloseBaselineValue
+                            )
                             val closeNote = buildString {
                                 if (detailState.extendedHoursOverlay.isOutsideRegularHours.isNotEmpty()) {
                                     append("Shaded grey: outside regular market hours")
                                 }
-                                if (hasCostBaseline) {
+                                if (hasVisibleCostBaseline) {
                                     if (isNotEmpty()) append(" · ")
                                     append("Dashed line: average cost (price without profit)")
                                 }
                             }
                             if (closeNote.isNotBlank()) {
+                                Spacer(modifier = Modifier.height(4.dp))
                                 Text(
                                     text = closeNote,
                                     style = MaterialTheme.typography.labelSmall,
