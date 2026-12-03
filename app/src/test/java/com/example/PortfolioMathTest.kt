@@ -1932,5 +1932,148 @@ class PortfolioMathTest {
         // Avg buy price inside the curve range renders cleanly at its natural Y level
         assertTrue(com.example.ui.components.isBaselineVisibleInChart(points, 1_530_000.0))
     }
+
+    @Test
+    fun deducting_usd_cash_to_buy_usd_asset_does_not_trigger_realized_pnl_and_preserves_fx_basis() {
+        val daySec = 86_400L
+        val b0 = 1_750_000_000L
+        val b1 = b0 + daySec
+        val b2 = b0 + 2 * daySec
+        val buckets = listOf(b0, b1, b2)
+
+        val txs = listOf(
+            // b0: Deposit $1,000 USD when 1 USD = Rp15,800 (cost = Rp15,800,000)
+            com.example.domain.model.AssetTransaction(
+                id = 1L,
+                holdingId = 10L,
+                symbol = "CASH-USD",
+                assetName = "US Dollar Cash",
+                assetClass = com.example.domain.model.AssetClass.CASH,
+                type = com.example.domain.model.TransactionType.BUY,
+                quantity = 1_000.0,
+                unitType = UnitType.CURRENCY_UNIT,
+                unitPriceNative = 1.0,
+                totalAmountNative = 1_000.0,
+                nativeCurrency = "USD",
+                counterCurrency = "IDR",
+                counterAmount = 15_800_000.0,
+                timestampMillis = b0 * 1000L,
+                note = "Initial cash deposit"
+            ),
+            // b1: Deduct $500 from CASH-USD when 1 USD = Rp16,200 to buy $500 of NVDA
+            com.example.domain.model.AssetTransaction(
+                id = 2L,
+                holdingId = 10L,
+                symbol = "CASH-USD",
+                assetName = "US Dollar Cash",
+                assetClass = com.example.domain.model.AssetClass.CASH,
+                type = com.example.domain.model.TransactionType.SELL,
+                quantity = 500.0,
+                unitType = UnitType.CURRENCY_UNIT,
+                unitPriceNative = 1.0,
+                totalAmountNative = 500.0,
+                nativeCurrency = "USD",
+                timestampMillis = b1 * 1000L,
+                note = "Deducted for buying NVDA"
+            ),
+            com.example.domain.model.AssetTransaction(
+                id = 3L,
+                holdingId = 20L,
+                symbol = "NVDA",
+                assetName = "NVIDIA Corp",
+                assetClass = com.example.domain.model.AssetClass.STOCK,
+                type = com.example.domain.model.TransactionType.BUY,
+                quantity = 5.0,
+                unitType = UnitType.SHARES,
+                unitPriceNative = 100.0,
+                totalAmountNative = 500.0,
+                nativeCurrency = "USD",
+                counterCurrency = "IDR",
+                counterAmount = 7_900_000.0, // Carried over from $500 CASH-USD @ Rp15,800
+                timestampMillis = b1 * 1000L,
+                note = "Initial position (from CASH-USD)"
+            )
+        )
+
+        val historicalFx = mapOf(
+            "IDR" to listOf(
+                com.example.domain.model.HistoricalPoint(b0, 15_800.0),
+                com.example.domain.model.HistoricalPoint(b1, 16_200.0),
+                com.example.domain.model.HistoricalPoint(b2, 16_200.0)
+            )
+        )
+        val liveRates = mapOf("USD" to 1.0, "IDR" to 16_200.0)
+        val history = mapOf(
+            "NVDA" to listOf(
+                com.example.domain.model.HistoricalPoint(b1, 100.0),
+                com.example.domain.model.HistoricalPoint(b2, 100.0)
+            )
+        )
+
+        val timeline = com.example.data.repository.PortfolioRepository.computeDualMovementTimelines(
+            buckets = buckets,
+            bucketSeconds = daySec,
+            nowMillis = (b2 + daySec) * 1000L,
+            transactions = txs,
+            currentHoldings = emptyList(),
+            historicalPricesBySymbol = history,
+            cachedQuotePriceBySymbol = mapOf("NVDA" to 100.0),
+            effectiveCurrencyBySymbol = mapOf("CASH-USD" to "USD", "NVDA" to "USD"),
+            fxRates = liveRates,
+            displayCurrency = com.example.domain.model.SupportedCurrency.IDR,
+            respectBuyDates = true,
+            useMoneyWeightedReturn = true,
+            historicalFxRatesPerUsd = historicalFx,
+            ignoreFxChangesInGraph = false
+        )
+
+        // Spending USD cash on a USD stock is an internal transfer -> Realized P&L must remain 0
+        assertEquals(0.0, timeline.latestRealizedPnlDisplay, 0.01)
+        // Total Unrealized FX P&L stays conserved: $1,000 * (16,200 - 15,800) = +Rp400,000
+        assertEquals(400_000.0, timeline.latestUnrealizedPnlDisplay, 0.01)
+        assertEquals(400_000.0, timeline.latestFxPnlDisplay, 0.01)
+        assertEquals(0.0, timeline.latestAssetPnlDisplay, 0.01)
+        assertEquals(400_000.0, timeline.latestTotalReturnDisplay, 0.01)
+
+        // History summary must also show 0 realized P&L and no P&L badge on the cash deduction
+        val txEntities = txs.map { com.example.data.local.TransactionEntity.fromDomain(it) }
+        val summary = com.example.data.repository.PortfolioRepository.computeHistorySummary(
+            entities = txEntities,
+            fxRates = liveRates,
+            historicalFxRatesPerUsd = historicalFx,
+            displayCode = "IDR"
+        )
+        assertEquals(0.0, summary.totalRealizedPnlDisplay, 0.01)
+        val deductionItem = summary.items.first { it.transaction.id == 2L }
+        assertEquals(null, deductionItem.realizedPnlDisplay)
+
+        // Converting remaining $500 CASH-USD back to IDR DOES realize the +Rp200,000 FX gain
+        val withConversion = txEntities + com.example.data.local.TransactionEntity.fromDomain(
+            com.example.domain.model.AssetTransaction(
+                id = 4L,
+                holdingId = 10L,
+                symbol = "CASH-USD",
+                assetName = "Cash (USD)",
+                assetClass = com.example.domain.model.AssetClass.CASH,
+                type = com.example.domain.model.TransactionType.SELL,
+                quantity = 500.0,
+                unitType = UnitType.CURRENCY_UNIT,
+                unitPriceNative = 1.0,
+                totalAmountNative = 500.0,
+                nativeCurrency = "USD",
+                counterCurrency = "IDR",
+                counterAmount = 8_100_000.0,
+                timestampMillis = b2 * 1000L,
+                note = "Converted 500.0 USD -> 8100000.00 IDR"
+            )
+        )
+        val summaryAfterConvert = com.example.data.repository.PortfolioRepository.computeHistorySummary(
+            entities = withConversion,
+            fxRates = liveRates,
+            historicalFxRatesPerUsd = historicalFx,
+            displayCode = "IDR"
+        )
+        assertEquals(200_000.0, summaryAfterConvert.totalRealizedPnlDisplay, 0.01)
+    }
 }
 
