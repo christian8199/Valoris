@@ -27,6 +27,7 @@ import com.example.data.local.UserPreferencesRepository
 import com.example.data.local.ValorisDatabase
 import com.example.data.remote.FrankfurterApiService
 import com.example.data.remote.FrankfurterParser
+import com.example.data.remote.LogamMuliaHistoryParser
 import com.example.data.remote.LogamMuliaItem
 import com.example.data.remote.MarketApiService
 import com.example.data.remote.NetworkModule
@@ -142,9 +143,15 @@ class PortfolioRepository(
         val history: SymbolHistoryWithMeta
     )
 
+    private data class CachedIndonesianGoldHistory(
+        val fetchedAtMs: Long,
+        val points: List<HistoricalPoint>
+    )
+
     private val historyCache = ConcurrentHashMap<HistoryCacheKey, CachedHistoryEntry>()
     private val sparklineCache = ConcurrentHashMap<String, List<Double>>()
     private val historicalFxCache = ConcurrentHashMap<String, List<HistoricalPoint>>()
+    private val indonesianGoldHistoryCache = ConcurrentHashMap<String, CachedIndonesianGoldHistory>()
     private val seedMutex = Mutex()
     @Volatile
     private var lastFxFetchMs: Long = 0L
@@ -861,7 +868,68 @@ class PortfolioRepository(
         }.getOrNull()
     }
 
-    private suspend fun fetchPegadaianGoldQuote(symbol: String, now: Long): CachedQuoteEntity? {
+    private suspend fun fetchIndonesianGoldDailyHistory(
+        cleanSym: String,
+        now: Long,
+        forceRefresh: Boolean = false
+    ): List<HistoricalPoint> {
+        val clean = cleanSym.trim().uppercase(Locale.US)
+        if (!forceRefresh) {
+            indonesianGoldHistoryCache[clean]?.let { cached ->
+                if ((now - cached.fetchedAtMs) < INDONESIAN_GOLD_HISTORY_TTL_MS && cached.points.isNotEmpty()) {
+                    return cached.points
+                }
+            }
+        }
+
+        val api = NetworkModule.logamMuliaApiService
+        val sources: List<suspend () -> okhttp3.ResponseBody> = when {
+            clean.startsWith("ANTAM") -> listOf(
+                { api.getAnekaLogamHistory() },
+                { api.getGaleri24History() },
+                { api.getHargaEmasComHistory() },
+                { api.getPegadaianHistory() }
+            )
+            clean.startsWith("UBS") || clean.startsWith("GALERI") -> listOf(
+                { api.getGaleri24History() },
+                { api.getHargaEmasComHistory() },
+                { api.getPegadaianHistory() }
+            )
+            else -> listOf(
+                { api.getPegadaianHistory() },
+                { api.getGaleri24History() },
+                { api.getHargaEmasComHistory() }
+            )
+        }
+
+        var bestFallback: List<HistoricalPoint> = emptyList()
+        for (fetchCall in sources) {
+            val rawJson = runCatching { fetchCall().use { it.string() } }.getOrNull().orEmpty()
+            if (rawJson.isBlank()) continue
+            val parsed = LogamMuliaHistoryParser.parseHistoryPoints(rawJson, clean)
+            if (parsed.size >= 2) {
+                if (indonesianGoldHistoryCache.size > 24) indonesianGoldHistoryCache.clear()
+                indonesianGoldHistoryCache[clean] = CachedIndonesianGoldHistory(now, parsed)
+                return parsed
+            }
+            if (parsed.size > bestFallback.size) {
+                bestFallback = parsed
+            }
+        }
+
+        if (bestFallback.isNotEmpty()) {
+            if (indonesianGoldHistoryCache.size > 24) indonesianGoldHistoryCache.clear()
+            indonesianGoldHistoryCache[clean] = CachedIndonesianGoldHistory(now, bestFallback)
+            return bestFallback
+        }
+        return indonesianGoldHistoryCache[clean]?.points.orEmpty()
+    }
+
+    private suspend fun fetchPegadaianGoldQuote(
+        symbol: String,
+        now: Long,
+        forceRefreshHistory: Boolean = false
+    ): CachedQuoteEntity? {
         return runCatching {
             val cleanSym = symbol.trim().uppercase(Locale.US)
             val api = NetworkModule.logamMuliaApiService
@@ -870,57 +938,65 @@ class PortfolioRepository(
             fun needsExplicitBuybackQuote(): Boolean =
                 selectBestIndonesianGoldQuote(cleanSym, collectedItems)?.hasExplicitBuyback != true
 
-            when {
-                cleanSym.startsWith("ANTAM") -> {
-                    runCatching { api.getAnekaLogamPrices(refresh = false).data }.getOrNull()?.let {
-                        collectedItems.addAll(it)
+            val histPoints = coroutineScope {
+                val histDeferred = async {
+                    fetchIndonesianGoldDailyHistory(cleanSym, now, forceRefresh = forceRefreshHistory)
+                }
+
+                when {
+                    cleanSym.startsWith("ANTAM") -> {
+                        runCatching { api.getAnekaLogamPrices(refresh = false).data }.getOrNull()?.let {
+                            collectedItems.addAll(it)
+                        }
+                        if (needsExplicitBuybackQuote()) {
+                            runCatching { api.getGaleri24Prices(refresh = false).data }.getOrNull()?.let {
+                                collectedItems.addAll(it)
+                            }
+                        }
+                        if (needsExplicitBuybackQuote()) {
+                            runCatching { api.getHargaEmasComPrices(refresh = false).data }.getOrNull()?.let {
+                                collectedItems.addAll(it)
+                            }
+                        }
+                        if (needsExplicitBuybackQuote()) {
+                            runCatching { api.getPegadaianPrices(refresh = false).data }.getOrNull()?.let {
+                                collectedItems.addAll(it)
+                            }
+                        }
                     }
-                    if (needsExplicitBuybackQuote()) {
+                    cleanSym.startsWith("UBS") || cleanSym.startsWith("GALERI") -> {
                         runCatching { api.getGaleri24Prices(refresh = false).data }.getOrNull()?.let {
                             collectedItems.addAll(it)
                         }
-                    }
-                    if (needsExplicitBuybackQuote()) {
-                        runCatching { api.getHargaEmasComPrices(refresh = false).data }.getOrNull()?.let {
-                            collectedItems.addAll(it)
+                        if (needsExplicitBuybackQuote()) {
+                            runCatching { api.getHargaEmasComPrices(refresh = false).data }.getOrNull()?.let {
+                                collectedItems.addAll(it)
+                            }
+                        }
+                        if (needsExplicitBuybackQuote()) {
+                            runCatching { api.getPegadaianPrices(refresh = false).data }.getOrNull()?.let {
+                                collectedItems.addAll(it)
+                            }
                         }
                     }
-                    if (needsExplicitBuybackQuote()) {
+                    else -> {
                         runCatching { api.getPegadaianPrices(refresh = false).data }.getOrNull()?.let {
                             collectedItems.addAll(it)
                         }
-                    }
-                }
-                cleanSym.startsWith("UBS") || cleanSym.startsWith("GALERI") -> {
-                    runCatching { api.getGaleri24Prices(refresh = false).data }.getOrNull()?.let {
-                        collectedItems.addAll(it)
-                    }
-                    if (needsExplicitBuybackQuote()) {
-                        runCatching { api.getHargaEmasComPrices(refresh = false).data }.getOrNull()?.let {
-                            collectedItems.addAll(it)
+                        if (needsExplicitBuybackQuote()) {
+                            runCatching { api.getGaleri24Prices(refresh = false).data }.getOrNull()?.let {
+                                collectedItems.addAll(it)
+                            }
                         }
-                    }
-                    if (needsExplicitBuybackQuote()) {
-                        runCatching { api.getPegadaianPrices(refresh = false).data }.getOrNull()?.let {
-                            collectedItems.addAll(it)
+                        if (needsExplicitBuybackQuote()) {
+                            runCatching { api.getHargaEmasComPrices(refresh = false).data }.getOrNull()?.let {
+                                collectedItems.addAll(it)
+                            }
                         }
                     }
                 }
-                else -> {
-                    runCatching { api.getPegadaianPrices(refresh = false).data }.getOrNull()?.let {
-                        collectedItems.addAll(it)
-                    }
-                    if (needsExplicitBuybackQuote()) {
-                        runCatching { api.getGaleri24Prices(refresh = false).data }.getOrNull()?.let {
-                            collectedItems.addAll(it)
-                        }
-                    }
-                    if (needsExplicitBuybackQuote()) {
-                        runCatching { api.getHargaEmasComPrices(refresh = false).data }.getOrNull()?.let {
-                            collectedItems.addAll(it)
-                        }
-                    }
-                }
+
+                histDeferred.await()
             }
 
             val selected = selectBestIndonesianGoldQuote(cleanSym, collectedItems)
@@ -938,6 +1014,28 @@ class PortfolioRepository(
                 buybackPricePerGram = (usdPerTroyOz / CurrencyFormatter.GRAMS_PER_TROY_OZ) * usdToIdr
             }
 
+            val prevClose = LogamMuliaHistoryParser.extractPreviousDayClose(
+                historyPoints = histPoints,
+                liveBuybackPerGram = buybackPricePerGram,
+                nowMillis = now
+            )?.takeIf { it > 0.0 } ?: buybackPricePerGram
+
+            val dayChangePct = if (prevClose > 0.0) {
+                ((buybackPricePerGram - prevClose) / prevClose) * 100.0
+            } else {
+                0.0
+            }
+
+            val sparklineValues = histPoints.takeLast(14).map { it.value }.toMutableList()
+            if (buybackPricePerGram > 0.0 && (sparklineValues.isEmpty() || abs(sparklineValues.last() - buybackPricePerGram) > 0.01)) {
+                sparklineValues.add(buybackPricePerGram)
+            }
+            if (sparklineValues.size < 2) {
+                sparklineValues.clear()
+                sparklineValues.add(prevClose)
+                sparklineValues.add(buybackPricePerGram)
+            }
+
             val friendlyName = when {
                 cleanSym.startsWith("ANTAM") -> "Emas Antam (Logam Mulia)"
                 cleanSym.startsWith("PEGADAIAN") -> "Emas Pegadaian"
@@ -949,13 +1047,13 @@ class PortfolioRepository(
             CachedQuoteEntity(
                 symbol = cleanSym,
                 priceNative = buybackPricePerGram,
-                previousCloseNative = buybackPricePerGram,
+                previousCloseNative = prevClose,
                 extendedPriceNative = null,
-                dayChangePercent = 0.0,
+                dayChangePercent = dayChangePct,
                 currency = "IDR",
                 marketState = "REGULAR",
                 displayName = friendlyName,
-                sparklineCsv = "$buybackPricePerGram,$buybackPricePerGram",
+                sparklineCsv = sparklineValues.joinToString(",") { it.toString() },
                 fetchedAt = now
             )
         }.getOrNull()
@@ -1012,61 +1110,117 @@ class PortfolioRepository(
         }
 
         if (isPerGramCommodity) {
-            val freezeGoldFx = ignoreFxChangesInGraph || timeframe == ChartTimeframe.ONE_DAY
+            val freezeGoldFx = timeframe == ChartTimeframe.ONE_DAY
+            val nowSec = now / 1000L
             val synthesized = coroutineScope {
-                val goldDeferred = async { fetchSymbolHistoryWithMeta("GC=F", timeframe, false, forceRefresh, false) }
-                if (!freezeGoldFx) {
-                    fetchAndPersistHistoricalFxRates(listOf("IDR"), now, force = forceRefresh)
+                val realHistoryDeferred = async {
+                    fetchIndonesianGoldDailyHistory(normalizedSym, now, forceRefresh = forceRefresh)
                 }
-                val cachedLivePrice = quoteDao.getAllQuotesOnce()
+                val cachedQuote = quoteDao.getAllQuotesOnce()
                     .firstOrNull { it.symbol.equals(normalizedSym, ignoreCase = true) }
-                    ?.priceNative
-                val refreshedGoldQuote = if (forceRefresh || cachedLivePrice == null) {
-                    fetchPegadaianGoldQuote(normalizedSym, now)?.also {
+                val refreshedGoldQuote = if (forceRefresh || cachedQuote == null) {
+                    fetchPegadaianGoldQuote(normalizedSym, now, forceRefreshHistory = forceRefresh)?.also {
                         quoteDao.upsertQuotes(listOf(it))
                     }
                 } else null
-                val liveAnchor = refreshedGoldQuote?.priceNative ?: cachedLivePrice
+                val effectiveQuote = refreshedGoldQuote ?: cachedQuote
+                val liveAnchor = effectiveQuote?.priceNative?.takeIf { it > 0.0 }
+                val realHistory = realHistoryDeferred.await()
 
-                val goldPts = goldDeferred.await().points
-                val fallbackIdr = fxRateDao.getAllRatesOnce()
-                    .firstOrNull { it.currencyCode.equals("IDR", ignoreCase = true) }
-                    ?.ratePerUsd
-                    ?: CurrencyFormatter.defaultFallbackRatePerUsd("IDR")
-                val histIdrMap = if (freezeGoldFx) {
-                    emptyMap()
-                } else {
-                    parseHistoricalFxMap(historicalFxDao?.getAllRatesOnce().orEmpty())
-                }
-                val fallbackMap = mapOf("USD" to 1.0, "IDR" to fallbackIdr)
-                val nowSec = now / 1000L
+                val extractedPrevClose = LogamMuliaHistoryParser.extractPreviousDayClose(
+                    historyPoints = realHistory,
+                    liveBuybackPerGram = liveAnchor ?: 0.0,
+                    nowMillis = now
+                )?.takeIf { it > 0.0 }
 
-                val rawSynthetic = goldPts.map { pt ->
-                    val usdToIdr = if (freezeGoldFx || histIdrMap.isEmpty()) {
-                        fallbackIdr
-                    } else {
-                        lookupHistoricalRatePerUsd(
-                            currencyCode = "IDR",
-                            timestampSec = pt.timestampSec,
-                            historicalFxRatesPerUsd = histIdrMap,
-                            fallbackRatesPerUsd = fallbackMap,
-                            nowSec = nowSec
-                        )
+                if (refreshedGoldQuote == null &&
+                    cachedQuote != null &&
+                    extractedPrevClose != null &&
+                    abs(cachedQuote.previousCloseNative - cachedQuote.priceNative) < 0.01 &&
+                    abs(extractedPrevClose - cachedQuote.priceNative) > 0.01
+                ) {
+                    val healedPct = ((cachedQuote.priceNative - extractedPrevClose) / extractedPrevClose) * 100.0
+                    val healedSpark = realHistory.takeLast(14).map { it.value }.toMutableList()
+                    if (healedSpark.isEmpty() || abs(healedSpark.last() - cachedQuote.priceNative) > 0.01) {
+                        healedSpark.add(cachedQuote.priceNative)
                     }
-                    val idrPerGram = (pt.value / CurrencyFormatter.GRAMS_PER_TROY_OZ) * usdToIdr
-                    HistoricalPoint(timestampSec = pt.timestampSec, value = idrPerGram)
+                    if (healedSpark.size < 2) {
+                        healedSpark.clear()
+                        healedSpark.add(extractedPrevClose)
+                        healedSpark.add(cachedQuote.priceNative)
+                    }
+                    quoteDao.upsertQuotes(
+                        listOf(
+                            cachedQuote.copy(
+                                previousCloseNative = extractedPrevClose,
+                                dayChangePercent = healedPct,
+                                sparklineCsv = healedSpark.joinToString(",") { it.toString() }
+                            )
+                        )
+                    )
                 }
 
-                val anchoredPoints = if (rawSynthetic.isNotEmpty() && liveAnchor != null && liveAnchor > 0.0) {
-                    val lastSynth = rawSynthetic.last().value
-                    val factor = if (lastSynth > 0.0) (liveAnchor / lastSynth).coerceIn(0.5, 2.0) else 1.0
-                    rawSynthetic.map { it.copy(value = it.value * factor) }
-                } else {
-                    rawSynthetic
+                val prevClose = extractedPrevClose ?: effectiveQuote?.previousCloseNative?.takeIf {
+                    it > 0.0 && liveAnchor != null && abs(it - liveAnchor) > 0.01
                 }
+
+                val windowStartSec = chartWindowStartSec(timeframe, nowSec)
+                val needsSyntheticFallbackOrBackfill = when {
+                    realHistory.isEmpty() -> true
+                    timeframe == ChartTimeframe.ONE_DAY -> {
+                        val recentIntradayCount = realHistory.count { it.timestampSec in (nowSec - 36L * 3600L)..nowSec }
+                        recentIntradayCount < 2 && (prevClose == null || liveAnchor == null)
+                    }
+                    timeframe == ChartTimeframe.ALL -> true
+                    else -> realHistory.first().timestampSec > (windowStartSec + 3L * 86_400L)
+                }
+
+                val rawSynthetic = if (needsSyntheticFallbackOrBackfill) {
+                    val goldDeferred = async { fetchSymbolHistoryWithMeta("GC=F", timeframe, false, forceRefresh, false) }
+                    if (!freezeGoldFx) {
+                        fetchAndPersistHistoricalFxRates(listOf("IDR"), now, force = forceRefresh)
+                    }
+                    val goldPts = goldDeferred.await().points
+                    val fallbackIdr = fxRateDao.getAllRatesOnce()
+                        .firstOrNull { it.currencyCode.equals("IDR", ignoreCase = true) }
+                        ?.ratePerUsd
+                        ?: CurrencyFormatter.defaultFallbackRatePerUsd("IDR")
+                    val histIdrMap = if (freezeGoldFx) {
+                        emptyMap()
+                    } else {
+                        parseHistoricalFxMap(historicalFxDao?.getAllRatesOnce().orEmpty())
+                    }
+                    val fallbackMap = mapOf("USD" to 1.0, "IDR" to fallbackIdr)
+                    goldPts.map { pt ->
+                        val usdToIdr = if (freezeGoldFx || histIdrMap.isEmpty()) {
+                            fallbackIdr
+                        } else {
+                            lookupHistoricalRatePerUsd(
+                                currencyCode = "IDR",
+                                timestampSec = pt.timestampSec,
+                                historicalFxRatesPerUsd = histIdrMap,
+                                fallbackRatesPerUsd = fallbackMap,
+                                nowSec = nowSec
+                            )
+                        }
+                        val idrPerGram = (pt.value / CurrencyFormatter.GRAMS_PER_TROY_OZ) * usdToIdr
+                        HistoricalPoint(timestampSec = pt.timestampSec, value = idrPerGram)
+                    }
+                } else {
+                    emptyList()
+                }
+
+                val combinedPoints = buildIndonesianGoldSeries(
+                    realHistory = realHistory,
+                    rawSynthetic = rawSynthetic,
+                    liveAnchor = liveAnchor,
+                    prevClose = prevClose,
+                    timeframe = timeframe,
+                    nowSec = nowSec
+                )
 
                 SymbolHistoryWithMeta(
-                    points = anchoredPoints,
+                    points = combinedPoints,
                     exchangeTimezoneName = "Asia/Jakarta"
                 )
             }
@@ -1277,30 +1431,7 @@ class PortfolioRepository(
 
         val normalizedBySymbol: Map<String, List<HistoricalPoint>> = bucketNormalize(symbolHistories)
 
-        val portfolioReplayHistoriesBySymbol: Map<String, List<HistoricalPoint>> = if (!ignoreFxChangesInGraph) {
-            normalizedBySymbol
-        } else {
-            val fixedFxPerGram = coroutineScope {
-                marketSymbols
-                    .filter { CurrencyFormatter.isPerGramCommoditySymbol(it) }
-                    .map { sym ->
-                        async {
-                            sym to fetchSymbolHistoryWithMeta(
-                                symbol = sym,
-                                timeframe = timeframe,
-                                includeExtendedHours = includeExtendedHours,
-                                forceRefresh = false,
-                                ignoreFxChangesInGraph = true
-                            ).points
-                        }
-                    }.awaitAll().toMap()
-            }
-            if (fixedFxPerGram.isEmpty()) {
-                normalizedBySymbol
-            } else {
-                normalizedBySymbol + bucketNormalize(fixedFxPerGram)
-            }
-        }
+        val portfolioReplayHistoriesBySymbol: Map<String, List<HistoricalPoint>> = normalizedBySymbol
 
         val rawBuckets = normalizedBySymbol.values
             .flatten()
@@ -1648,7 +1779,7 @@ class PortfolioRepository(
                                 realizedPnlNative = null,
                                 depositedToCash = false,
                                 timestampMillis = tradeTimestamp,
-                                note = "Deducted for buying ${normalized.symbol}"
+                                note = "Moved to buy ${normalized.symbol}"
                             )
                         )
                         deductedCashSymbol = cashHolding.symbol
@@ -1891,7 +2022,7 @@ class PortfolioRepository(
                             realizedPnlNative = null,
                             depositedToCash = false,
                             timestampMillis = tradeTimestamp,
-                            note = "Deducted for buying ${existing.symbol}"
+                            note = "Moved to buy ${existing.symbol}"
                         )
                     )
                     deductedCashSymbol = cashHolding.symbol
@@ -2643,12 +2774,26 @@ class PortfolioRepository(
 
     companion object {
         private const val HISTORY_CACHE_TTL_MS = 120_000L
+        private const val INDONESIAN_GOLD_HISTORY_TTL_MS = 300_000L
         private const val HIST_FX_FRANKFURTER_PREFIX = "v7_frankfurter|"
 
         internal fun isCashPurchaseDeduction(tx: AssetTransaction): Boolean =
             tx.assetClass == AssetClass.CASH &&
                 tx.type == TransactionType.SELL &&
-                tx.note.startsWith("Deducted for buying ", ignoreCase = true)
+                (tx.note.startsWith("Deducted for buying ", ignoreCase = true) ||
+                    tx.note.startsWith("Moved to buy ", ignoreCase = true))
+
+        internal fun extractMovedTargetSymbol(tx: AssetTransaction): String? {
+            if (!isCashPurchaseDeduction(tx)) return null
+            val raw = when {
+                tx.note.startsWith("Moved to buy ", ignoreCase = true) ->
+                    tx.note.substring("Moved to buy ".length)
+                tx.note.startsWith("Deducted for buying ", ignoreCase = true) ->
+                    tx.note.substring("Deducted for buying ".length)
+                else -> ""
+            }.trim()
+            return raw.takeIf { it.isNotEmpty() }
+        }
 
         internal fun isCashFundedAssetBuy(tx: AssetTransaction): Boolean =
             tx.assetClass != AssetClass.CASH &&
@@ -2671,6 +2816,7 @@ class PortfolioRepository(
             var totalRealized = 0.0
             var buyCount = 0
             var sellCount = 0
+            var movedCount = 0
 
             for (entity in ascEntities) {
                 val tx = entity.toDomain()
@@ -2704,7 +2850,12 @@ class PortfolioRepository(
                         }
                     }
                     TransactionType.SELL -> {
-                        sellCount++
+                        val isCashMove = isCashPurchaseDeduction(tx)
+                        if (isCashMove) {
+                            movedCount++
+                        } else {
+                            sellCount++
+                        }
                         val curQty = openQtyByKey[key] ?: 0.0
                         val curCost = openCostDisplayByKey[key] ?: 0.0
                         if (tx.assetClass != AssetClass.CASH) {
@@ -2788,7 +2939,8 @@ class PortfolioRepository(
                 totalProceedsDisplay = totalProceeds,
                 totalRealizedPnlDisplay = totalRealized,
                 buyCount = buyCount,
-                sellCount = sellCount
+                sellCount = sellCount,
+                movedCount = movedCount
             )
         }
 
@@ -3582,15 +3734,13 @@ class PortfolioRepository(
                                     if (isSameCurrency) {
                                         pos.realizedAssetPnlDisplay += pnlDisplay
                                     } else {
-                                        val fxAtSell = convertAtTimestamp(
+                                        val liveFx = CurrencyFormatter.convert(
                                             amount = 1.0,
                                             fromCurrency = resolvedCur,
                                             toCurrency = displayCurrency.code,
-                                            timestampSec = txSec,
-                                            historicalFxRatesPerUsd = effectiveHistoricalFx,
-                                            fallbackRatesPerUsd = fxRates
+                                            ratesPerUsd = fxRates
                                         )
-                                        val assetReal = (pnlNative ?: 0.0) * fxAtSell
+                                        val assetReal = (pnlNative ?: 0.0) * liveFx
                                         pos.realizedAssetPnlDisplay += assetReal
                                         pos.realizedFxPnlDisplay += (pnlDisplay - assetReal)
                                     }
@@ -3619,7 +3769,19 @@ class PortfolioRepository(
                                     fallbackRatesPerUsd = fxRates
                                 )
                                 pos.realizedPnlDisplay += realizedDisp
-                                pos.realizedAssetPnlDisplay += realizedDisp
+                                if (isSameCurrency) {
+                                    pos.realizedAssetPnlDisplay += realizedDisp
+                                } else {
+                                    val liveFx = CurrencyFormatter.convert(
+                                        amount = 1.0,
+                                        fromCurrency = resolvedCur,
+                                        toCurrency = displayCurrency.code,
+                                        ratesPerUsd = fxRates
+                                    )
+                                    val assetReal = tx.realizedPnlNative * liveFx
+                                    pos.realizedAssetPnlDisplay += assetReal
+                                    pos.realizedFxPnlDisplay += (realizedDisp - assetReal)
+                                }
                             }
 
                             if (tx.depositedToCash && tx.totalAmountNative > 0.0) {
@@ -3721,13 +3883,13 @@ class PortfolioRepository(
                                 if (isSameCurrency) {
                                     totalAssetPnl += unreal
                                 } else {
-                                    val fxAtEval = CurrencyFormatter.convert(
+                                    val liveFx = CurrencyFormatter.convert(
                                         amount = 1.0,
                                         fromCurrency = cur,
                                         toCurrency = displayCurrency.code,
-                                        ratesPerUsd = ratesAtEval
+                                        ratesPerUsd = fxRates
                                     )
-                                    val assetUnreal = (marketValNative - pos.openCostBasisNative) * fxAtEval
+                                    val assetUnreal = (marketValNative - pos.openCostBasisNative) * liveFx
                                     val fxUnreal = unreal - assetUnreal
                                     totalAssetPnl += assetUnreal
                                     totalFxPnl += fxUnreal
@@ -4288,6 +4450,141 @@ class PortfolioRepository(
                 matchedMaterialType = best.item.materialType.orEmpty(),
                 matchedWeightGrams = best.weight
             )
+        }
+
+        internal fun chartWindowStartSec(timeframe: ChartTimeframe, nowSec: Long): Long {
+            val daySec = 86_400L
+            return when (timeframe) {
+                ChartTimeframe.ONE_DAY -> nowSec - daySec
+                ChartTimeframe.FIVE_DAYS -> nowSec - 5L * daySec
+                ChartTimeframe.MONTH -> nowSec - 30L * daySec
+                ChartTimeframe.QUARTER -> nowSec - 90L * daySec
+                ChartTimeframe.YTD -> {
+                    val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Jakarta"), Locale.US)
+                    cal.timeInMillis = nowSec * 1000L
+                    cal.set(Calendar.MONTH, Calendar.JANUARY)
+                    cal.set(Calendar.DAY_OF_MONTH, 1)
+                    cal.set(Calendar.HOUR_OF_DAY, 0)
+                    cal.set(Calendar.MINUTE, 0)
+                    cal.set(Calendar.SECOND, 0)
+                    cal.set(Calendar.MILLISECOND, 0)
+                    cal.timeInMillis / 1000L
+                }
+                ChartTimeframe.YEAR -> nowSec - 365L * daySec
+                ChartTimeframe.FIVE_YEARS -> nowSec - 5L * 365L * daySec
+                ChartTimeframe.ALL -> 0L
+            }
+        }
+
+        internal fun buildIndonesianGoldSeries(
+            realHistory: List<HistoricalPoint>,
+            rawSynthetic: List<HistoricalPoint>,
+            liveAnchor: Double?,
+            prevClose: Double?,
+            timeframe: ChartTimeframe,
+            nowSec: Long = System.currentTimeMillis() / 1000L
+        ): List<HistoricalPoint> {
+            val cleanReal = realHistory
+                .filter { it.timestampSec > 0L && it.value.isFinite() && it.value >= 500_000.0 }
+                .sortedBy { it.timestampSec }
+                .distinctBy { it.timestampSec }
+            val validLiveAnchor = liveAnchor?.takeIf { it.isFinite() && it >= 500_000.0 }
+            val validPrevClose = prevClose?.takeIf { it.isFinite() && it >= 500_000.0 }
+            val cleanSynth = rawSynthetic
+                .filter { it.timestampSec > 0L && it.value.isFinite() && it.value > 0.0 }
+                .sortedBy { it.timestampSec }
+
+            fun anchoredSyntheticFallback(): List<HistoricalPoint> {
+                if (cleanSynth.isEmpty()) {
+                    return if (validPrevClose != null && validLiveAnchor != null) {
+                        listOf(
+                            HistoricalPoint(nowSec - 86_400L, validPrevClose),
+                            HistoricalPoint(nowSec, validLiveAnchor)
+                        )
+                    } else {
+                        emptyList()
+                    }
+                }
+                return if (validLiveAnchor != null) {
+                    val lastSynth = cleanSynth.last().value
+                    val factor = if (lastSynth > 0.0) (validLiveAnchor / lastSynth).coerceIn(0.5, 2.0) else 1.0
+                    cleanSynth.map { it.copy(value = it.value * factor) }
+                } else {
+                    cleanSynth
+                }
+            }
+
+            if (timeframe == ChartTimeframe.ONE_DAY) {
+                if (validPrevClose != null && validLiveAnchor != null) {
+                    val todayKey = LogamMuliaHistoryParser.jakartaDayKey(nowSec)
+                    val windowStart = nowSec - 86_400L
+                    val result = mutableListOf(HistoricalPoint(windowStart, validPrevClose))
+                    cleanReal.filter { pt ->
+                        pt.timestampSec > windowStart &&
+                            pt.timestampSec < nowSec - 60L &&
+                            LogamMuliaHistoryParser.jakartaDayKey(pt.timestampSec) == todayKey
+                    }.forEach { result.add(it) }
+                    result.add(HistoricalPoint(nowSec, validLiveAnchor))
+                    return result.distinctBy { it.timestampSec }.sortedBy { it.timestampSec }
+                }
+                val cutoff1d = nowSec - 36L * 3600L
+                val recentIntraday = cleanReal.filter { it.timestampSec in cutoff1d..nowSec }
+                if (recentIntraday.size >= 2) {
+                    val out = recentIntraday.toMutableList()
+                    if (validLiveAnchor != null && out.last().timestampSec < nowSec - 60L) {
+                        out.add(HistoricalPoint(nowSec, validLiveAnchor))
+                    }
+                    return out
+                }
+                return anchoredSyntheticFallback()
+            }
+
+            if (cleanReal.isEmpty()) {
+                return anchoredSyntheticFallback()
+            }
+
+            val realWithLive = cleanReal.toMutableList()
+            if (validLiveAnchor != null) {
+                val last = realWithLive.last()
+                if (last.timestampSec < nowSec - 60L) {
+                    realWithLive.add(HistoricalPoint(nowSec, validLiveAnchor))
+                } else {
+                    realWithLive[realWithLive.lastIndex] = HistoricalPoint(last.timestampSec, validLiveAnchor)
+                }
+            }
+
+            val windowStartSec = chartWindowStartSec(timeframe, nowSec)
+            val earliestReal = realWithLive.first()
+
+            if (windowStartSec > 0L && earliestReal.timestampSec <= windowStartSec + 3L * 86_400L) {
+                val inWindow = realWithLive.filter { it.timestampSec >= windowStartSec }.toMutableList()
+                val prior = realWithLive.lastOrNull { it.timestampSec < windowStartSec }
+                if (prior != null && (inWindow.isEmpty() || inWindow.first().timestampSec > windowStartSec)) {
+                    inWindow.add(0, prior.copy(timestampSec = windowStartSec))
+                }
+                if (inWindow.size >= 2) {
+                    return inWindow.distinctBy { it.timestampSec }.sortedBy { it.timestampSec }
+                }
+            }
+
+            val earlierSynth = cleanSynth.filter { pt ->
+                pt.timestampSec < earliestReal.timestampSec &&
+                    (windowStartSec == 0L || pt.timestampSec >= windowStartSec)
+            }
+            if (earlierSynth.isNotEmpty()) {
+                val refSynth = cleanSynth.lastOrNull { it.timestampSec <= earliestReal.timestampSec }?.value
+                    ?: earlierSynth.last().value
+                val factor = if (refSynth > 0.0) (earliestReal.value / refSynth).coerceIn(0.3, 3.0) else 1.0
+                val scaledBackfill = earlierSynth.map { it.copy(value = it.value * factor) }
+                return (scaledBackfill + realWithLive).distinctBy { it.timestampSec }.sortedBy { it.timestampSec }
+            }
+
+            val filtered = if (windowStartSec > 0L) {
+                realWithLive.filter { it.timestampSec >= windowStartSec }.ifEmpty { realWithLive }
+            } else {
+                realWithLive
+            }
+            return filtered.distinctBy { it.timestampSec }.sortedBy { it.timestampSec }
         }
 
         internal fun isHistoricalFxLikelyInverted(currencyCode: String, latestRatePerUsd: Double): Boolean {

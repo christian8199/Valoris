@@ -241,7 +241,8 @@ enum class MovementGraphMode(val label: String) {
 enum class HistoryFilterType(val label: String) {
     ALL("All"),
     BUY("Buys"),
-    SELL("Sells")
+    SELL("Sells"),
+    MOVED("Moved")
 }
 
 @Immutable
@@ -279,7 +280,8 @@ data class PortfolioHistorySummary(
     val totalProceedsDisplay: Double = 0.0,
     val totalRealizedPnlDisplay: Double = 0.0,
     val buyCount: Int = 0,
-    val sellCount: Int = 0
+    val sellCount: Int = 0,
+    val movedCount: Int = 0
 )
 
 @Immutable

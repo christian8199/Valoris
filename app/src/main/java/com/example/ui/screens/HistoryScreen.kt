@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -48,6 +49,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.repository.PortfolioRepository
 import com.example.domain.model.AssetClass
 import com.example.domain.model.HistoryFilterType
 import com.example.domain.model.PortfolioDashboardData
@@ -81,7 +83,8 @@ fun HistoryScreen(
             val matchesType = when (selectedFilter) {
                 HistoryFilterType.ALL -> true
                 HistoryFilterType.BUY -> tx.type == TransactionType.BUY
-                HistoryFilterType.SELL -> tx.type == TransactionType.SELL
+                HistoryFilterType.SELL -> tx.type == TransactionType.SELL && !PortfolioRepository.isCashPurchaseDeduction(tx)
+                HistoryFilterType.MOVED -> PortfolioRepository.isCashPurchaseDeduction(tx)
             }
             val matchesQuery = q.isEmpty() ||
                 tx.symbol.contains(q, ignoreCase = true) ||
@@ -290,10 +293,17 @@ fun HistoryScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     HistoryFilterType.entries.forEach { filter ->
+                        if (filter == HistoryFilterType.MOVED &&
+                            historySummary.movedCount == 0 &&
+                            selectedFilter != HistoryFilterType.MOVED
+                        ) {
+                            return@forEach
+                        }
                         val count = when (filter) {
                             HistoryFilterType.ALL -> historySummary.items.size
                             HistoryFilterType.BUY -> historySummary.buyCount
                             HistoryFilterType.SELL -> historySummary.sellCount
+                            HistoryFilterType.MOVED -> historySummary.movedCount
                         }
                         FilterChip(
                             selected = selectedFilter == filter,
@@ -327,7 +337,7 @@ fun HistoryScreen(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Try switching the Buy/Sell filter or clearing the search box.",
+                            text = "Try switching the transaction filter or clearing the search box.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -355,13 +365,20 @@ fun HistoryScreen(
     }
 
     pendingDelete?.let { item ->
+        val tx = item.transaction
+        val isCash = tx.assetClass == AssetClass.CASH
+        val isCashMove = PortfolioRepository.isCashPurchaseDeduction(tx)
+        val movedTarget = PortfolioRepository.extractMovedTargetSymbol(tx)
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
-            title = { Text("Delete ${item.transaction.type.label} Record?") },
+            title = {
+                Text(
+                    if (isCashMove) "Delete Cash Move Record?" else "Delete ${tx.type.label} Record?"
+                )
+            },
             text = {
-                val tx = item.transaction
-                val isCash = tx.assetClass == AssetClass.CASH
                 val actionLabel = when {
+                    isCash && isCashMove -> if (movedTarget != null) "transfer to $movedTarget" else "cash move"
                     isCash && tx.type == TransactionType.BUY -> "deposit"
                     isCash -> "withdrawal"
                     else -> tx.type.label.lowercase()
@@ -410,8 +427,18 @@ private fun TransactionHistoryCard(
     val tx = item.transaction
     val isBuy = tx.type == TransactionType.BUY
     val isCash = tx.assetClass == AssetClass.CASH
-    val typeColor = if (isBuy) wealthColors.gain else wealthColors.loss
-    val typeBg = if (isBuy) wealthColors.gainContainer else wealthColors.lossContainer
+    val isCashMove = remember(tx) { PortfolioRepository.isCashPurchaseDeduction(tx) }
+    val movedTargetSymbol = remember(tx) { PortfolioRepository.extractMovedTargetSymbol(tx) }
+    val typeColor = when {
+        isCashMove -> MaterialTheme.colorScheme.onSecondaryContainer
+        isBuy -> wealthColors.gain
+        else -> wealthColors.loss
+    }
+    val typeBg = when {
+        isCashMove -> MaterialTheme.colorScheme.secondaryContainer
+        isBuy -> wealthColors.gainContainer
+        else -> wealthColors.lossContainer
+    }
 
     val primaryAmountText = remember(
         tx.unitPriceNative,
@@ -508,6 +535,7 @@ private fun TransactionHistoryCard(
                 ) {
                     Text(
                         text = when {
+                            isCash && isCashMove -> "MOVED"
                             isCash && isBuy -> "DEPOSIT"
                             isCash && !isBuy -> "WITHDRAW"
                             isBuy -> "BUY"
@@ -588,7 +616,7 @@ private fun TransactionHistoryCard(
                     overflow = TextOverflow.Ellipsis
                 )
 
-                if (pnlBadgeText != null || tx.depositedToCash) {
+                if (pnlBadgeText != null || tx.depositedToCash || isCashMove) {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -607,6 +635,34 @@ private fun TransactionHistoryCard(
                                     .background(pnlBg, HistoryBadgeShape6)
                                     .padding(horizontal = 7.dp, vertical = 2.dp)
                             )
+                        }
+
+                        if (isCashMove) {
+                            Row(
+                                modifier = Modifier
+                                    .background(MaterialTheme.colorScheme.secondaryContainer, HistoryBadgeShape6)
+                                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.SwapHoriz,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = if (movedTargetSymbol != null) {
+                                        "Moved to $movedTargetSymbol"
+                                    } else {
+                                        "Moved to Asset"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
 
                         if (tx.depositedToCash) {
