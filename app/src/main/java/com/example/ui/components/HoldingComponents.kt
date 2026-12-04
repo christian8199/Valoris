@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.filled.ShowChart
 import androidx.compose.material.icons.automirrored.filled.TrendingDown
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Diamond
 import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.PieChart
@@ -44,6 +45,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.domain.model.AssetClass
+import com.example.domain.model.ExtendedSessionBadgeType
 import com.example.domain.model.MarketStatus
 import com.example.domain.model.QuoteStatus
 import com.example.domain.model.SupportedCurrency
@@ -229,8 +231,9 @@ fun HoldingLedgerCard(
                                 modifier = Modifier.align(Alignment.CenterVertically)
                             )
                         }
-                        if (item.show24hMarketBadge) {
+                        item.sessionBadgeType?.let { badgeType ->
                             ExtendedHoursBadge(
+                                badgeType = badgeType,
                                 modifier = Modifier.align(Alignment.CenterVertically)
                             )
                         }
@@ -269,6 +272,7 @@ fun HoldingLedgerCard(
                         item.extendedPriceNative != null &&
                         (item.marketStatus == MarketStatus.PRE_MARKET ||
                             item.marketStatus == MarketStatus.POST_MARKET ||
+                            item.marketStatus == MarketStatus.OVERNIGHT ||
                             item.marketStatus == MarketStatus.CLOSED)
                     if (showDualSessionPrices) {
                         val regularCloseText = CurrencyFormatter.formatAmount(
@@ -323,8 +327,13 @@ fun HoldingLedgerCard(
                                 tint = extColor,
                                 modifier = Modifier.size(13.dp)
                             )
+                            val extLabel = if (item.marketStatus == MarketStatus.OVERNIGHT) {
+                                "Last Post: $extPriceText (${CurrencyFormatter.formatPercent(extDeltaPct)})"
+                            } else {
+                                "$extPriceText (${CurrencyFormatter.formatPercent(extDeltaPct)})"
+                            }
                             Text(
-                                text = "$extPriceText (${CurrencyFormatter.formatPercent(extDeltaPct)})",
+                                text = extLabel,
                                 style = NumericTextStyles.subAmount,
                                 color = extColor,
                                 maxLines = 1,
@@ -466,6 +475,11 @@ fun MarketStateBadge(
             MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.78f),
             MaterialTheme.colorScheme.onSecondaryContainer
         )
+        MarketStatus.OVERNIGHT -> Triple(
+            MaterialTheme.colorScheme.tertiary,
+            MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f),
+            MaterialTheme.colorScheme.onTertiaryContainer
+        )
         MarketStatus.CLOSED -> Triple(
             MaterialTheme.colorScheme.onSurfaceVariant,
             MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f),
@@ -475,6 +489,7 @@ fun MarketStateBadge(
     val labelText = when (marketStatus) {
         MarketStatus.PRE_MARKET -> "Pre-Market"
         MarketStatus.POST_MARKET -> "Post-Market"
+        MarketStatus.OVERNIGHT -> "Overnight"
         MarketStatus.OPEN -> "Market Open"
         MarketStatus.CLOSED -> "Market Closed"
     }
@@ -513,17 +528,24 @@ fun MarketStateBadge(
 @Composable
 fun ExtendedHoursBadge(
     modifier: Modifier = Modifier,
-    text: String = "24h"
+    badgeType: ExtendedSessionBadgeType = ExtendedSessionBadgeType.EXTENDED_PRE_POST,
+    textOverride: String? = null
 ) {
     val wealthColors = LocalWealthColors.current
+    val (textColor, bgColor) = when (badgeType) {
+        ExtendedSessionBadgeType.EXTENDED_PRE_POST ->
+            wealthColors.goldAccent to wealthColors.goldAccent.copy(alpha = 0.16f)
+        ExtendedSessionBadgeType.MARKET_24H ->
+            MaterialTheme.colorScheme.primary to MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+    }
     Text(
-        text = text,
+        text = textOverride ?: badgeType.shortLabel,
         style = MaterialTheme.typography.labelSmall,
-        color = wealthColors.goldAccent,
+        color = textColor,
         maxLines = 1,
         softWrap = false,
         modifier = modifier
-            .background(wealthColors.goldAccent.copy(alpha = 0.16f), BadgeShape6)
+            .background(bgColor, BadgeShape6)
             .padding(horizontal = 6.dp, vertical = 2.dp)
     )
 }
@@ -531,6 +553,7 @@ fun ExtendedHoursBadge(
 fun iconForExtendedSession(marketStatus: MarketStatus): ImageVector = when (marketStatus) {
     MarketStatus.PRE_MARKET -> Icons.Filled.WbSunny
     MarketStatus.POST_MARKET -> Icons.Filled.NightsStay
+    MarketStatus.OVERNIGHT -> Icons.Filled.Bedtime
     MarketStatus.CLOSED -> Icons.Filled.Schedule
     MarketStatus.OPEN -> Icons.AutoMirrored.Filled.ShowChart
 }

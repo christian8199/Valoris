@@ -504,7 +504,7 @@ fun OverviewScreen(
 
                             if (dashboard.showExtendedHoursPrice) {
                                 ExtendedHoursBadge(
-                                    text = "24h Market",
+                                    textOverride = "Extended Hours",
                                     modifier = Modifier.align(Alignment.CenterVertically)
                                 )
                             }
@@ -867,8 +867,11 @@ fun OverviewScreen(
                                 val fxModeSuffix = if (movement.ignoreFxChangesInGraph || dashboard.ignoreFxChangesInGraph) {
                                     " · Fixed FX"
                                 } else ""
+                                val inceptionSuffix = if (movement.isClampedToInception && movement.inceptionMillis != null) {
+                                    " · Since ${CurrencyFormatter.formatDate(movement.inceptionMillis)}"
+                                } else ""
                                 Text(
-                                    text = "$periodLabel$fxModeSuffix",
+                                    text = "$periodLabel$inceptionSuffix$fxModeSuffix",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

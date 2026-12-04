@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import com.example.domain.model.AssetClass
 import com.example.domain.model.ChartTimeframe
 import com.example.domain.model.ChartTimezoneMode
+import com.example.domain.model.ExtendedSessionBadgeType
 import com.example.domain.model.MarketStatus
 import com.example.domain.model.SupportedCurrency
 import com.example.domain.model.ValuedHolding
@@ -130,8 +131,9 @@ fun HoldingDetailSheet(
                                 modifier = Modifier.align(Alignment.CenterVertically)
                             )
                         }
-                        if (item.show24hMarketBadge) {
+                        item.sessionBadgeType?.let { badgeType ->
                             ExtendedHoursBadge(
+                                badgeType = badgeType,
                                 modifier = Modifier.align(Alignment.CenterVertically)
                             )
                         }
@@ -193,6 +195,7 @@ fun HoldingDetailSheet(
                         item.extendedPriceNative != null &&
                         (item.marketStatus == MarketStatus.PRE_MARKET ||
                             item.marketStatus == MarketStatus.POST_MARKET ||
+                            item.marketStatus == MarketStatus.OVERNIGHT ||
                             item.marketStatus == MarketStatus.CLOSED)
                     if (showDualSessionPrices) {
                         val closePriceText = CurrencyFormatter.formatAmount(
@@ -213,6 +216,7 @@ fun HoldingDetailSheet(
                         val sessionLabel = when (item.marketStatus) {
                             MarketStatus.PRE_MARKET -> "Pre-Market"
                             MarketStatus.POST_MARKET -> "Post-Market"
+                            MarketStatus.OVERNIGHT -> "Overnight · Last Post-Market"
                             MarketStatus.CLOSED -> "After-Hours"
                             else -> "Extended"
                         }
@@ -247,6 +251,13 @@ fun HoldingDetailSheet(
                                 text = "$sessionLabel: $extPriceText (${CurrencyFormatter.formatPercent(extDeltaPct)})",
                                 style = NumericTextStyles.cardAmount,
                                 color = extColor
+                            )
+                        }
+                        if (item.marketStatus == MarketStatus.OVERNIGHT) {
+                            Text(
+                                text = "Overnight ATS (8 PM–4 AM ET) unavailable on Yahoo · showing last Post-Market price",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -692,17 +703,23 @@ fun HoldingDetailSheet(
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         DetailMetricRow(
                             label = "Market State",
-                            value = market.label,
+                            value = if (market == MarketStatus.OVERNIGHT) "Overnight (Closed)" else market.label,
                             valueColor = when (market) {
                                 MarketStatus.OPEN -> wealthColors.gain
                                 MarketStatus.PRE_MARKET -> wealthColors.goldAccent
                                 MarketStatus.POST_MARKET -> MaterialTheme.colorScheme.secondary
+                                MarketStatus.OVERNIGHT -> MaterialTheme.colorScheme.tertiary
                                 MarketStatus.CLOSED -> MaterialTheme.colorScheme.onSurfaceVariant
                             }
                         )
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    val extSuffix = if (item.show24hMarketBadge) " · 24h Market" else ""
+                    val extSuffix = when {
+                        item.sessionBadgeType == ExtendedSessionBadgeType.EXTENDED_PRE_POST &&
+                            item.marketStatus == MarketStatus.OVERNIGHT -> " · Extended (Last Post-Market)"
+                        item.sessionBadgeType != null -> " · ${item.sessionBadgeType.detailLabel}"
+                        else -> ""
+                    }
                     DetailMetricRow(
                         label = "Quote Source",
                         value = "${item.quoteStatus.name}$extSuffix · ${CurrencyFormatter.formatRelativeTime(item.quoteUpdatedAt)}"

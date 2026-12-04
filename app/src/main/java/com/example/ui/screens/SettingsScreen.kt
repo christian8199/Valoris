@@ -459,8 +459,8 @@ fun SettingsScreen(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                     SettingsToggleRow(
-                        title = "Outside-Hours (24h) Price",
-                        subtitle = "Use pre/post-market quotes & shade extended sessions on 1D/5D charts",
+                        title = "Extended Hours (Pre/Post) Price",
+                        subtitle = "Use Yahoo Pre/Post-Market quotes (4 AM–8 PM ET) & shade 1D/5D charts. Overnight (8 PM–4 AM ET) uses last Post-Market price.",
                         checked = dashboard.showExtendedHoursPrice,
                         onCheckedChange = onToggleExtendedHoursPrice,
                         testTag = "switch_extended_hours_price"

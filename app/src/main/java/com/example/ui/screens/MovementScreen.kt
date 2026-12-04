@@ -245,6 +245,15 @@ fun MovementScreen(
                     )
                 }
 
+                if (movement.isClampedToInception && movement.inceptionMillis != null) {
+                    Text(
+                        text = "Range starts at portfolio inception (${CurrencyFormatter.formatDate(movement.inceptionMillis)})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("movement_inception_caption")
+                    )
+                }
+
                 if (movement.isLoading) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
@@ -371,13 +380,13 @@ fun MovementScreen(
                                 if (rangeStartPt != null && rangeEndPt != null) {
                                     val fromLabel = CurrencyFormatter.formatChartScrubDate(
                                         timestampSec = rangeStartPt.timestampSec,
-                                        timeframe = movement.timeframe,
+                                        timeframe = movement.axisTimeframe,
                                         timezoneId = movement.marketTimezoneId,
                                         timezoneMode = dashboard.chartTimezoneMode
                                     )
                                     val toLabel = CurrencyFormatter.formatChartScrubDate(
                                         timestampSec = rangeEndPt.timestampSec,
-                                        timeframe = movement.timeframe,
+                                        timeframe = movement.axisTimeframe,
                                         timezoneId = movement.marketTimezoneId,
                                         timezoneMode = dashboard.chartTimezoneMode
                                     )
@@ -395,7 +404,7 @@ fun MovementScreen(
                                     activePoint?.let { pt ->
                                         val scrubLabel = CurrencyFormatter.formatChartScrubDate(
                                             timestampSec = pt.timestampSec,
-                                            timeframe = movement.timeframe,
+                                            timeframe = movement.axisTimeframe,
                                             timezoneId = movement.marketTimezoneId,
                                             timezoneMode = dashboard.chartTimezoneMode
                                         )
@@ -552,13 +561,13 @@ fun MovementScreen(
                                 val dateNote = if (rangeStartPnl != null && rangeEndPnl != null) {
                                     val fromLabel = CurrencyFormatter.formatChartScrubDate(
                                         timestampSec = rangeStartPnl.timestampSec,
-                                        timeframe = movement.timeframe,
+                                        timeframe = movement.axisTimeframe,
                                         timezoneId = movement.marketTimezoneId,
                                         timezoneMode = dashboard.chartTimezoneMode
                                     )
                                     val toLabel = CurrencyFormatter.formatChartScrubDate(
                                         timestampSec = rangeEndPnl.timestampSec,
-                                        timeframe = movement.timeframe,
+                                        timeframe = movement.axisTimeframe,
                                         timezoneId = movement.marketTimezoneId,
                                         timezoneMode = dashboard.chartTimezoneMode
                                     )
@@ -567,7 +576,7 @@ fun MovementScreen(
                                     activePnl?.let { pt ->
                                         val scrubLabel = CurrencyFormatter.formatChartScrubDate(
                                             timestampSec = pt.timestampSec,
-                                            timeframe = movement.timeframe,
+                                            timeframe = movement.axisTimeframe,
                                             timezoneId = movement.marketTimezoneId,
                                             timezoneMode = dashboard.chartTimezoneMode
                                         )
@@ -755,7 +764,7 @@ fun MovementScreen(
                             Text(
                                 text = CurrencyFormatter.formatChartAxisDate(
                                     timestampSec = activeTimeline.first().timestampSec,
-                                    timeframe = movement.timeframe,
+                                    timeframe = movement.axisTimeframe,
                                     timezoneId = movement.marketTimezoneId,
                                     timezoneMode = dashboard.chartTimezoneMode
                                 ),
@@ -772,7 +781,7 @@ fun MovementScreen(
                             Text(
                                 text = CurrencyFormatter.formatChartAxisDate(
                                     timestampSec = activeTimeline.last().timestampSec,
-                                    timeframe = movement.timeframe,
+                                    timeframe = movement.axisTimeframe,
                                     timezoneId = movement.marketTimezoneId,
                                     timezoneMode = dashboard.chartTimezoneMode
                                 ),
@@ -832,13 +841,13 @@ fun MovementScreen(
                                 rangeStartTs != null && rangeEndTs != null -> {
                                     val fromLabel = CurrencyFormatter.formatChartScrubDate(
                                         timestampSec = rangeStartTs,
-                                        timeframe = movement.timeframe,
+                                        timeframe = movement.axisTimeframe,
                                         timezoneId = movement.marketTimezoneId,
                                         timezoneMode = dashboard.chartTimezoneMode
                                     )
                                     val toLabel = CurrencyFormatter.formatChartScrubDate(
                                         timestampSec = rangeEndTs,
-                                        timeframe = movement.timeframe,
+                                        timeframe = movement.axisTimeframe,
                                         timezoneId = movement.marketTimezoneId,
                                         timezoneMode = dashboard.chartTimezoneMode
                                     )
@@ -847,12 +856,14 @@ fun MovementScreen(
                                 scrubTimestamp != null -> {
                                     val tsText = CurrencyFormatter.formatChartScrubDate(
                                         timestampSec = scrubTimestamp,
-                                        timeframe = movement.timeframe,
+                                        timeframe = movement.axisTimeframe,
                                         timezoneId = movement.marketTimezoneId,
                                         timezoneMode = dashboard.chartTimezoneMode
                                     )
                                     "Relative % change on $tsText"
                                 }
+                                movement.isClampedToInception && movement.inceptionMillis != null ->
+                                    "Relative % change since ${CurrencyFormatter.formatDate(movement.inceptionMillis)} · 2 fingers for range"
                                 else -> "Relative % change over ${movement.timeframe.label} · 2 fingers for range"
                             },
                             style = MaterialTheme.typography.bodySmall,
@@ -948,7 +959,7 @@ fun MovementScreen(
                                 Text(
                                     text = CurrencyFormatter.formatChartAxisDate(
                                         timestampSec = firstAxisTs,
-                                        timeframe = movement.timeframe,
+                                        timeframe = movement.axisTimeframe,
                                         timezoneId = movement.marketTimezoneId,
                                         timezoneMode = dashboard.chartTimezoneMode
                                     ),
@@ -963,7 +974,7 @@ fun MovementScreen(
                                 Text(
                                     text = CurrencyFormatter.formatChartAxisDate(
                                         timestampSec = lastAxisTs,
-                                        timeframe = movement.timeframe,
+                                        timeframe = movement.axisTimeframe,
                                         timezoneId = movement.marketTimezoneId,
                                         timezoneMode = dashboard.chartTimezoneMode
                                     ),

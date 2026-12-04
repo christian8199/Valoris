@@ -73,7 +73,13 @@ enum class MarketStatus(val label: String) {
     OPEN("Open"),
     PRE_MARKET("Pre-Market"),
     POST_MARKET("Post-Market"),
+    OVERNIGHT("Overnight"),
     CLOSED("Closed")
+}
+
+enum class ExtendedSessionBadgeType(val shortLabel: String, val detailLabel: String) {
+    EXTENDED_PRE_POST("Ext", "Extended (Pre/Post)"),
+    MARKET_24H("24h", "24h Market")
 }
 
 enum class SortOption(val label: String) {
@@ -148,7 +154,7 @@ data class ValuedHolding(
     val quoteStatus: QuoteStatus,
     val marketStatus: MarketStatus? = null,
     val isUsingExtendedHoursPrice: Boolean = false,
-    val show24hMarketBadge: Boolean = false,
+    val sessionBadgeType: ExtendedSessionBadgeType? = null,
     val quoteUpdatedAt: Long?,
     val sparklinePoints: List<Double>
 )
@@ -356,11 +362,14 @@ data class ChartExtendedHoursOverlay(
 @Immutable
 data class PortfolioMovementData(
     val timeframe: ChartTimeframe = ChartTimeframe.MONTH,
+    val axisTimeframe: ChartTimeframe = timeframe,
     val graphMode: MovementGraphMode = MovementGraphMode.ASSET_VALUE,
     val respectBuyDates: Boolean = true,
     val useMoneyWeightedReturn: Boolean = true,
     val ignoreFxChangesInGraph: Boolean = false,
     val hasAnyBuyDates: Boolean = false,
+    val inceptionMillis: Long? = null,
+    val isClampedToInception: Boolean = false,
     val totalTimeline: List<HistoricalPoint> = emptyList(),
     val pnlTimeline: List<PnlTimelinePoint> = emptyList(),
     val assetSeries: List<AssetMovementSeries> = emptyList(),

@@ -929,8 +929,19 @@ class PortfolioMathTest {
     }
 
     @Test
-    fun evaluate_valued_holding_exposes_closed_and_extended_prices_with_24h_badge() {
-        val now = 1_795_000_000_000L
+    fun evaluate_valued_holding_distinguishes_extended_vs_24h_and_overnight_post_price() {
+        val nyTz = java.util.TimeZone.getTimeZone("America/New_York")
+        fun nyEpochMillis(year: Int, monthZeroBased: Int, day: Int, hour: Int, minute: Int): Long {
+            val cal = java.util.Calendar.getInstance(nyTz)
+            cal.clear()
+            cal.set(year, monthZeroBased, day, hour, minute, 0)
+            return cal.timeInMillis
+        }
+
+        val now = nyEpochMillis(2026, java.util.Calendar.DECEMBER, 4, 0, 30) // Fri 00:30 ET (Overnight)
+        val thuRegStartSec = nyEpochMillis(2026, java.util.Calendar.DECEMBER, 3, 9, 30) / 1000L
+        val thuRegEndSec = nyEpochMillis(2026, java.util.Calendar.DECEMBER, 3, 16, 0) / 1000L
+
         val stock = com.example.domain.model.Holding(
             id = 1L,
             symbol = "NVDA",
@@ -969,7 +980,10 @@ class PortfolioMathTest {
         assertEquals(145.6, valuedPre.extendedPriceNative!!, 0.001)
         assertEquals(145.6, valuedPre.unitQuoteNative, 0.001)
         assertTrue(valuedPre.isUsingExtendedHoursPrice)
-        assertTrue(valuedPre.show24hMarketBadge)
+        assertEquals(
+            com.example.domain.model.ExtendedSessionBadgeType.EXTENDED_PRE_POST,
+            valuedPre.sessionBadgeType
+        )
 
         val valuedRegular = com.example.data.repository.PortfolioRepository.evaluateValuedHolding(
             holding = stock,
@@ -983,7 +997,87 @@ class PortfolioMathTest {
         assertEquals(com.example.domain.model.MarketStatus.OPEN, valuedRegular.marketStatus)
         assertEquals(140.0, valuedRegular.unitQuoteNative, 0.001)
         assertEquals(false, valuedRegular.isUsingExtendedHoursPrice)
-        assertTrue(valuedRegular.show24hMarketBadge)
+        assertEquals(
+            com.example.domain.model.ExtendedSessionBadgeType.EXTENDED_PRE_POST,
+            valuedRegular.sessionBadgeType
+        )
+
+        // Fresh Yahoo "CLOSED" quote during US Overnight (00:30 ET) -> OVERNIGHT + last Post-Market price
+        val valuedOvernight = com.example.data.repository.PortfolioRepository.evaluateValuedHolding(
+            holding = stock,
+            cachedQuote = preQuote.copy(marketState = "CLOSED|$thuRegStartSec|$thuRegEndSec"),
+            latestFxAt = now,
+            displayCurrency = com.example.domain.model.SupportedCurrency.USD,
+            showExtendedHoursPrice = true,
+            ratesPerUsd = sampleRates,
+            nowMillis = now
+        )
+        assertEquals(com.example.domain.model.MarketStatus.OVERNIGHT, valuedOvernight.marketStatus)
+        assertEquals(145.6, valuedOvernight.unitQuoteNative, 0.001)
+        assertTrue(valuedOvernight.isUsingExtendedHoursPrice)
+        assertEquals(
+            com.example.domain.model.ExtendedSessionBadgeType.EXTENDED_PRE_POST,
+            valuedOvernight.sessionBadgeType
+        )
+
+        // Extended toggle OFF hides Ext badge and falls back to Regular Close
+        val valuedExtOff = com.example.data.repository.PortfolioRepository.evaluateValuedHolding(
+            holding = stock,
+            cachedQuote = preQuote.copy(marketState = "CLOSED|$thuRegStartSec|$thuRegEndSec"),
+            latestFxAt = now,
+            displayCurrency = com.example.domain.model.SupportedCurrency.USD,
+            showExtendedHoursPrice = false,
+            ratesPerUsd = sampleRates,
+            nowMillis = now
+        )
+        assertEquals(140.0, valuedExtOff.unitQuoteNative, 0.001)
+        assertEquals(null, valuedExtOff.sessionBadgeType)
+
+        // Futures/FX receive 24h badge; IDX stocks & local Pegadaian gold receive no badge
+        val goldFuture = stock.copy(id = 2L, symbol = "GC=F", assetClass = com.example.domain.model.AssetClass.COMMODITY)
+        val valuedFuture = com.example.data.repository.PortfolioRepository.evaluateValuedHolding(
+            holding = goldFuture,
+            cachedQuote = preQuote.copy(symbol = "GC=F", marketState = "REGULAR", extendedPriceNative = null),
+            latestFxAt = now,
+            displayCurrency = com.example.domain.model.SupportedCurrency.USD,
+            showExtendedHoursPrice = false,
+            ratesPerUsd = sampleRates,
+            nowMillis = now
+        )
+        assertEquals(
+            com.example.domain.model.ExtendedSessionBadgeType.MARKET_24H,
+            valuedFuture.sessionBadgeType
+        )
+
+        val idxStock = stock.copy(id = 3L, symbol = "BBCA.JK", nativeCurrency = "IDR")
+        val valuedIdx = com.example.data.repository.PortfolioRepository.evaluateValuedHolding(
+            holding = idxStock,
+            cachedQuote = preQuote.copy(symbol = "BBCA.JK", currency = "IDR", marketState = "CLOSED", extendedPriceNative = null),
+            latestFxAt = now,
+            displayCurrency = com.example.domain.model.SupportedCurrency.IDR,
+            showExtendedHoursPrice = true,
+            ratesPerUsd = sampleRates,
+            nowMillis = now
+        )
+        assertEquals(null, valuedIdx.sessionBadgeType)
+
+        val pegadaian = stock.copy(
+            id = 4L,
+            symbol = "PEGADAIAN-GOLD",
+            assetClass = com.example.domain.model.AssetClass.COMMODITY,
+            unitType = UnitType.GRAMS,
+            nativeCurrency = "IDR"
+        )
+        val valuedPegadaian = com.example.data.repository.PortfolioRepository.evaluateValuedHolding(
+            holding = pegadaian,
+            cachedQuote = preQuote.copy(symbol = "PEGADAIAN-GOLD", currency = "IDR", marketState = "REGULAR", extendedPriceNative = null),
+            latestFxAt = now,
+            displayCurrency = com.example.domain.model.SupportedCurrency.IDR,
+            showExtendedHoursPrice = true,
+            ratesPerUsd = sampleRates,
+            nowMillis = now
+        )
+        assertEquals(null, valuedPegadaian.sessionBadgeType)
     }
 
     @Test
@@ -2351,6 +2445,7 @@ class PortfolioMathTest {
         val MarketOpen = com.example.domain.model.MarketStatus.OPEN
         val MarketPre = com.example.domain.model.MarketStatus.PRE_MARKET
         val MarketPost = com.example.domain.model.MarketStatus.POST_MARKET
+        val MarketOvernight = com.example.domain.model.MarketStatus.OVERNIGHT
         val MarketClosed = com.example.domain.model.MarketStatus.CLOSED
 
         // Wednesday Nov 18, 2026 regular 09:30-16:00 ET session
@@ -2370,15 +2465,57 @@ class PortfolioMathTest {
                 fetchedAtSec = fetchedWed1800
             )
         )
-        // Same night at 21:00 ET -> CLOSED (Clock)
+        // Same night at 21:00 ET -> OVERNIGHT (even on stale cached POST or fresh Yahoo CLOSED)
+        val wed2100 = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 18, 21, 0)
         assertEquals(
-            MarketClosed,
+            MarketOvernight,
             com.example.data.repository.PortfolioRepository.resolveMarketStatus(
                 encodedMarketState = encodedWedPost,
-                nowSec = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 18, 21, 0),
+                nowSec = wed2100,
                 symbol = "AAPL",
                 assetClass = com.example.domain.model.AssetClass.STOCK,
                 fetchedAtSec = fetchedWed1800
+            )
+        )
+        assertEquals(
+            MarketOvernight,
+            com.example.data.repository.PortfolioRepository.resolveMarketStatus(
+                encodedMarketState = "CLOSED|$wedRegStart|$wedRegEnd",
+                nowSec = wed2100,
+                symbol = "AAPL",
+                assetClass = com.example.domain.model.AssetClass.STOCK,
+                fetchedAtSec = wed2100 - 30L
+            )
+        )
+        // Early Friday 01:00 ET -> OVERNIGHT; Friday 21:00 ET (weekend) -> CLOSED; Sunday 21:00 ET -> OVERNIGHT
+        assertEquals(
+            MarketOvernight,
+            com.example.data.repository.PortfolioRepository.resolveMarketStatus(
+                encodedMarketState = "CLOSED|$wedRegStart|$wedRegEnd",
+                nowSec = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 20, 1, 0),
+                symbol = "AAPL",
+                assetClass = com.example.domain.model.AssetClass.STOCK,
+                fetchedAtSec = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 20, 0, 59)
+            )
+        )
+        assertEquals(
+            MarketClosed,
+            com.example.data.repository.PortfolioRepository.resolveMarketStatus(
+                encodedMarketState = "CLOSED|$wedRegStart|$wedRegEnd",
+                nowSec = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 20, 21, 0),
+                symbol = "AAPL",
+                assetClass = com.example.domain.model.AssetClass.STOCK,
+                fetchedAtSec = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 20, 20, 59)
+            )
+        )
+        assertEquals(
+            MarketOvernight,
+            com.example.data.repository.PortfolioRepository.resolveMarketStatus(
+                encodedMarketState = "CLOSED|$wedRegStart|$wedRegEnd",
+                nowSec = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 22, 21, 0),
+                symbol = "AAPL",
+                assetClass = com.example.domain.model.AssetClass.STOCK,
+                fetchedAtSec = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 22, 20, 59)
             )
         )
         // Next morning Thursday 07:00 ET -> PRE_MARKET (Sun)
@@ -2615,6 +2752,120 @@ class PortfolioMathTest {
         )
         assertEquals(2, parsed.preferences?.customAllocationGroups?.size)
         assertEquals("Equities", parsed.preferences?.customAllocationGroups?.first()?.name)
+    }
+
+    @Test
+    fun movement_range_clamps_to_inception_when_respect_buy_dates_enabled_and_adapts_granularity() {
+        val nowSec = 1_796_000_000L
+        val daySec = 86_400L
+        val inception14DaysAgoMs = (nowSec - 14L * daySec) * 1000L
+        val laterTxMs = (nowSec - 3L * daySec) * 1000L
+
+        val h1 = com.example.domain.model.Holding(
+            id = 1L,
+            symbol = "VOO",
+            name = "Vanguard S&P 500",
+            assetClass = com.example.domain.model.AssetClass.ETF,
+            quantity = 2.0,
+            unitType = UnitType.SHARES,
+            nativeCurrency = "USD",
+            buyDateMillis = inception14DaysAgoMs,
+            updatedAt = laterTxMs
+        )
+        val txLater = com.example.domain.model.AssetTransaction(
+            id = 10L,
+            holdingId = 1L,
+            symbol = "VOO",
+            assetName = "Vanguard S&P 500",
+            assetClass = com.example.domain.model.AssetClass.ETF,
+            type = com.example.domain.model.TransactionType.BUY,
+            quantity = 1.0,
+            unitType = UnitType.SHARES,
+            unitPriceNative = 500.0,
+            totalAmountNative = 500.0,
+            nativeCurrency = "USD",
+            timestampMillis = laterTxMs
+        )
+
+        val resolvedInception = com.example.data.repository.PortfolioRepository.resolvePortfolioInceptionMillis(
+            holdings = listOf(h1),
+            transactions = listOf(txLater)
+        )
+        assertEquals(inception14DaysAgoMs, resolvedInception)
+
+        // With Track Trade Dates ON and ALL selected for a 14-day portfolio -> clamped + daily interval
+        val allClamped = com.example.data.repository.PortfolioRepository.resolveEffectiveMovementWindow(
+            requestedTimeframe = com.example.domain.model.ChartTimeframe.ALL,
+            respectBuyDates = true,
+            inceptionMillis = inception14DaysAgoMs,
+            nowSec = nowSec
+        )
+        assertTrue(allClamped.isClampedToInception)
+        assertEquals(nowSec - 14L * daySec, allClamped.clampStartSec)
+        assertEquals(com.example.domain.model.ChartTimeframe.MONTH, allClamped.fetchTimeframe)
+        assertEquals(com.example.domain.model.ChartTimeframe.MONTH, allClamped.axisTimeframe)
+        assertEquals(86_400L, allClamped.bucketSeconds)
+        assertEquals(false, allClamped.useMonthlyBucketStart)
+
+        // 3-day portfolio with 5Y selected -> clamped + hourly 5D granularity
+        val threeDayClamped = com.example.data.repository.PortfolioRepository.resolveEffectiveMovementWindow(
+            requestedTimeframe = com.example.domain.model.ChartTimeframe.FIVE_YEARS,
+            respectBuyDates = true,
+            inceptionMillis = (nowSec - 3L * daySec) * 1000L,
+            nowSec = nowSec
+        )
+        assertTrue(threeDayClamped.isClampedToInception)
+        assertEquals(com.example.domain.model.ChartTimeframe.FIVE_DAYS, threeDayClamped.axisTimeframe)
+        assertEquals(3600L, threeDayClamped.bucketSeconds)
+
+        // Shorter window (5D) inside a 14-day portfolio is not clamped
+        val fiveDayUnclamped = com.example.data.repository.PortfolioRepository.resolveEffectiveMovementWindow(
+            requestedTimeframe = com.example.domain.model.ChartTimeframe.FIVE_DAYS,
+            respectBuyDates = true,
+            inceptionMillis = inception14DaysAgoMs,
+            nowSec = nowSec
+        )
+        assertEquals(false, fiveDayUnclamped.isClampedToInception)
+        assertEquals(null, fiveDayUnclamped.clampStartSec)
+
+        // With Track Trade Dates OFF, ALL is never clamped (full historical backtest preserved)
+        val backtestAll = com.example.data.repository.PortfolioRepository.resolveEffectiveMovementWindow(
+            requestedTimeframe = com.example.domain.model.ChartTimeframe.ALL,
+            respectBuyDates = false,
+            inceptionMillis = inception14DaysAgoMs,
+            nowSec = nowSec
+        )
+        assertEquals(false, backtestAll.isClampedToInception)
+        assertEquals(null, backtestAll.clampStartSec)
+        assertEquals(com.example.domain.model.ChartTimeframe.ALL, backtestAll.fetchTimeframe)
+        assertEquals(true, backtestAll.useMonthlyBucketStart)
+
+        // Bucket clamping strips pre-inception points and starts cleanly at inceptionSec
+        val inceptionSec = nowSec - 14L * daySec
+        val rawBuckets = listOf(
+            inceptionSec - 30L * daySec,
+            inceptionSec - 1L * daySec,
+            inceptionSec + 2L * daySec,
+            inceptionSec + 10L * daySec
+        )
+        val clamped = com.example.data.repository.PortfolioRepository.clampBucketsToInception(
+            rawBuckets = rawBuckets,
+            inceptionSec = inceptionSec,
+            nowSec = nowSec
+        )
+        assertEquals(
+            listOf(inceptionSec, inceptionSec + 2L * daySec, inceptionSec + 10L * daySec, nowSec),
+            clamped
+        )
+
+        // Same-minute inception still yields at least 2 valid timeline points
+        val sameMinute = com.example.data.repository.PortfolioRepository.clampBucketsToInception(
+            rawBuckets = emptyList(),
+            inceptionSec = nowSec,
+            nowSec = nowSec
+        )
+        assertTrue(sameMinute.size >= 2)
+        assertEquals(nowSec, sameMinute.first())
     }
 }
 
