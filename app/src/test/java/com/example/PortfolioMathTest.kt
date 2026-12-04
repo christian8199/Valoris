@@ -2867,7 +2867,180 @@ class PortfolioMathTest {
         assertTrue(sameMinute.size >= 2)
         assertEquals(nowSec, sameMinute.first())
     }
+
+    @Test
+    fun pnl_display_snapshot_distinguishes_rest_one_finger_point_and_two_finger_range() {
+        val pnlTimeline = listOf(
+            com.example.domain.model.PnlTimelinePoint(
+                timestampSec = 1_700_000_000L,
+                totalReturnDisplay = 100.0,
+                unrealizedDisplay = 80.0,
+                realizedDisplay = 20.0,
+                assetPnlDisplay = 90.0,
+                fxPnlDisplay = 10.0,
+                returnPercentAtPoint = 10.0
+            ),
+            com.example.domain.model.PnlTimelinePoint(
+                timestampSec = 1_700_086_400L,
+                totalReturnDisplay = 250.0,
+                unrealizedDisplay = 200.0,
+                realizedDisplay = 50.0,
+                assetPnlDisplay = 220.0,
+                fxPnlDisplay = 30.0,
+                returnPercentAtPoint = 25.0
+            ),
+            com.example.domain.model.PnlTimelinePoint(
+                timestampSec = 1_700_172_800L,
+                totalReturnDisplay = 400.0,
+                unrealizedDisplay = 330.0,
+                realizedDisplay = 70.0,
+                assetPnlDisplay = 360.0,
+                fxPnlDisplay = 40.0,
+                returnPercentAtPoint = 40.0
+            )
+        )
+        val totalTimeline = listOf(
+            com.example.domain.model.HistoricalPoint(1_700_000_000L, 1_100.0),
+            com.example.domain.model.HistoricalPoint(1_700_086_400L, 1_250.0),
+            com.example.domain.model.HistoricalPoint(1_700_172_800L, 1_400.0)
+        )
+
+        // 1. At rest (no touch): period delta from start of window to end
+        val atRest = com.example.ui.screens.computePnlDisplaySnapshot(
+            pnlTimeline = pnlTimeline,
+            totalTimeline = totalTimeline,
+            totalScrubIndex = null,
+            totalRange = null,
+            latestTotalReturnDisplay = 400.0,
+            latestUnrealizedPnlDisplay = 330.0,
+            latestRealizedPnlDisplay = 70.0,
+            latestAssetPnlDisplay = 360.0,
+            latestFxPnlDisplay = 40.0,
+            latestReturnPercent = 40.0
+        )
+        assertEquals(false, atRest.isRanging)
+        assertEquals(false, atRest.isScrubbing)
+        assertEquals(300.0, atRest.pnlDisplay, 0.001)
+        assertEquals(250.0, atRest.unrealizedDisplay, 0.001)
+        assertEquals(50.0, atRest.realizedDisplay, 0.001)
+        assertEquals(270.0, atRest.assetPnlDisplay, 0.001)
+        assertEquals(30.0, atRest.fxPnlDisplay, 0.001)
+        assertEquals(40.0, atRest.returnPercent, 0.001)
+
+        // 2. One-finger sweep: exact cumulative point P&L, chips, and point return %
+        val oneFingerMid = com.example.ui.screens.computePnlDisplaySnapshot(
+            pnlTimeline = pnlTimeline,
+            totalTimeline = totalTimeline,
+            totalScrubIndex = 1,
+            totalRange = null,
+            latestTotalReturnDisplay = 400.0,
+            latestUnrealizedPnlDisplay = 330.0,
+            latestRealizedPnlDisplay = 70.0,
+            latestAssetPnlDisplay = 360.0,
+            latestFxPnlDisplay = 40.0,
+            latestReturnPercent = 40.0
+        )
+        assertEquals(false, oneFingerMid.isRanging)
+        assertEquals(true, oneFingerMid.isScrubbing)
+        assertEquals(250.0, oneFingerMid.pnlDisplay, 0.001)
+        assertEquals(200.0, oneFingerMid.unrealizedDisplay, 0.001)
+        assertEquals(50.0, oneFingerMid.realizedDisplay, 0.001)
+        assertEquals(220.0, oneFingerMid.assetPnlDisplay, 0.001)
+        assertEquals(30.0, oneFingerMid.fxPnlDisplay, 0.001)
+        assertEquals(25.0, oneFingerMid.returnPercent, 0.001)
+
+        // Sweeping the first point shows its cumulative P&L (100.0), not zeroed out
+        val oneFingerStart = com.example.ui.screens.computePnlDisplaySnapshot(
+            pnlTimeline = pnlTimeline,
+            totalTimeline = totalTimeline,
+            totalScrubIndex = 0,
+            totalRange = null,
+            latestTotalReturnDisplay = 400.0,
+            latestUnrealizedPnlDisplay = 330.0,
+            latestRealizedPnlDisplay = 70.0,
+            latestAssetPnlDisplay = 360.0,
+            latestFxPnlDisplay = 40.0,
+            latestReturnPercent = 40.0
+        )
+        assertEquals(true, oneFingerStart.isScrubbing)
+        assertEquals(100.0, oneFingerStart.pnlDisplay, 0.001)
+        assertEquals(10.0, oneFingerStart.returnPercent, 0.001)
+
+        // 3. Two-finger range: delta between end and start of selected range
+        val twoFinger = com.example.ui.screens.computePnlDisplaySnapshot(
+            pnlTimeline = pnlTimeline,
+            totalTimeline = totalTimeline,
+            totalScrubIndex = 1,
+            totalRange = 0..2,
+            latestTotalReturnDisplay = 400.0,
+            latestUnrealizedPnlDisplay = 330.0,
+            latestRealizedPnlDisplay = 70.0,
+            latestAssetPnlDisplay = 360.0,
+            latestFxPnlDisplay = 40.0,
+            latestReturnPercent = 40.0
+        )
+        assertEquals(true, twoFinger.isRanging)
+        assertEquals(false, twoFinger.isScrubbing)
+        assertEquals(300.0, twoFinger.pnlDisplay, 0.001)
+        assertEquals(250.0, twoFinger.unrealizedDisplay, 0.001)
+        assertEquals(50.0, twoFinger.realizedDisplay, 0.001)
+        assertEquals((300.0 / 1_100.0) * 100.0, twoFinger.returnPercent, 0.001)
+    }
+
+    @Test
+    fun compute_dual_movement_timelines_populates_return_percent_at_point() {
+        val daySec = 86_400L
+        val b0 = 1_750_000_000L
+        val b1 = b0 + daySec
+        val b2 = b1 + daySec
+        val buckets = listOf(b0, b1, b2)
+
+        val txs = listOf(
+            com.example.domain.model.AssetTransaction(
+                id = 1L,
+                holdingId = 1L,
+                symbol = "VOO",
+                assetName = "Vanguard S&P 500",
+                assetClass = com.example.domain.model.AssetClass.ETF,
+                type = com.example.domain.model.TransactionType.BUY,
+                quantity = 10.0,
+                unitType = UnitType.SHARES,
+                unitPriceNative = 100.0,
+                totalAmountNative = 1_000.0,
+                nativeCurrency = "USD",
+                timestampMillis = b0 * 1000L
+            )
+        )
+        val history = mapOf(
+            "VOO" to listOf(
+                com.example.domain.model.HistoricalPoint(b0, 100.0),
+                com.example.domain.model.HistoricalPoint(b1, 110.0),
+                com.example.domain.model.HistoricalPoint(b2, 125.0)
+            )
+        )
+        val result = com.example.data.repository.PortfolioRepository.computeDualMovementTimelines(
+            buckets = buckets,
+            bucketSeconds = daySec,
+            nowMillis = (b2 + daySec) * 1000L,
+            transactions = txs,
+            currentHoldings = emptyList(),
+            historicalPricesBySymbol = history,
+            cachedQuotePriceBySymbol = mapOf("VOO" to 125.0),
+            effectiveCurrencyBySymbol = mapOf("VOO" to "USD"),
+            fxRates = mapOf("USD" to 1.0),
+            displayCurrency = com.example.domain.model.SupportedCurrency.USD,
+            respectBuyDates = true,
+            useMoneyWeightedReturn = true
+        )
+
+        assertEquals(3, result.pnlTimeline.size)
+        assertEquals(0.0, result.pnlTimeline[0].returnPercentAtPoint!!, 0.01)
+        assertEquals(10.0, result.pnlTimeline[1].returnPercentAtPoint!!, 0.01)
+        assertEquals(25.0, result.pnlTimeline[2].returnPercentAtPoint!!, 0.01)
+        assertEquals(result.latestReturnPercent, result.pnlTimeline.last().returnPercentAtPoint!!, 0.001)
+    }
 }
+
 
 
 

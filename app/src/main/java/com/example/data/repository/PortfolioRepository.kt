@@ -4074,17 +4074,29 @@ class PortfolioRepository(
                 twrFactor *= bucketFactor
                 prevPortfolioValueDisplay = valueDisplayAtBucket
 
+                val bucketTotalReturn = unrealizedDisplayAtBucket + realizedDisplayAtBucket
+                val bucketCapitalDenom = when {
+                    totalBuysCapitalDisplay > 0.0 && foreignCashBuysDisplay > 0.0 && hasCashFundedBuy ->
+                        totalBuysCapitalDisplay + foreignCashBuysDisplay
+                    totalBuysCapitalDisplay > 0.0 -> totalBuysCapitalDisplay
+                    else -> foreignCashBuysDisplay
+                }
+                val bucketReturnPct = if (bucketCapitalDenom > 0.0) {
+                    (bucketTotalReturn / bucketCapitalDenom) * 100.0
+                } else 0.0
+
                 ledgerTotalTimeline.add(HistoricalPoint(timestampSec = bucketSec, value = valueDisplayAtBucket))
                 pnlTimeline.add(
                     PnlTimelinePoint(
                         timestampSec = bucketSec,
-                        totalReturnDisplay = unrealizedDisplayAtBucket + realizedDisplayAtBucket,
+                        totalReturnDisplay = bucketTotalReturn,
                         unrealizedDisplay = unrealizedDisplayAtBucket,
                         realizedDisplay = realizedDisplayAtBucket,
                         assetPnlDisplay = snap.assetPnlDisplay,
                         fxPnlDisplay = snap.fxPnlDisplay,
                         twrFactorAtPoint = twrFactor,
-                        bucketFactor = bucketFactor
+                        bucketFactor = bucketFactor,
+                        returnPercentAtPoint = bucketReturnPct
                     )
                 )
             }

@@ -338,7 +338,8 @@ data class PnlTimelinePoint(
     val assetPnlDisplay: Double = 0.0,
     val fxPnlDisplay: Double = 0.0,
     val twrFactorAtPoint: Double = 1.0,
-    val bucketFactor: Double = 1.0
+    val bucketFactor: Double = 1.0,
+    val returnPercentAtPoint: Double? = null
 )
 
 @Immutable
