@@ -803,9 +803,15 @@ fun OverviewScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = if (isOverviewReturnMode) "Return Graph" else "Total Asset Movement",
+                                    text = when {
+                                        !isOverviewReturnMode -> "Total Asset Movement"
+                                        movement.coversSinceInception -> "Total Profit & Loss (Since Inception)"
+                                        else -> "Profit & Loss Changes (${movement.timeframe.label})"
+                                    },
                                     style = MaterialTheme.typography.titleLarge,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 val periodLabel = remember(
                                     isOverviewReturnMode,
@@ -813,6 +819,7 @@ fun OverviewScreen(
                                     movement.pnlTimeline.size,
                                     movement.timeframe,
                                     movement.respectBuyDates,
+                                    movement.coversSinceInception,
                                     movement.periodChangePercent,
                                     movement.latestTotalReturnDisplay,
                                     movement.latestReturnPercent,
@@ -823,15 +830,27 @@ fun OverviewScreen(
                                     previewTimelineValues.size
                                 ) {
                                     if (isOverviewReturnMode) {
-                                        if (movement.pnlTimeline.size >= 2) {
+                                        if (movement.coversSinceInception &&
+                                            (movement.pnlTimeline.isNotEmpty() || movement.latestTotalReturnDisplay != 0.0)
+                                        ) {
+                                            val amountTxt = CurrencyFormatter.formatCompact(
+                                                amount = movement.latestTotalReturnDisplay,
+                                                currencyCode = dashboard.displayCurrency.code,
+                                                isHidden = dashboard.isBalanceHidden,
+                                                showSign = true
+                                            )
+                                            "$amountTxt (${CurrencyFormatter.formatPercent(movement.latestReturnPercent)})"
+                                        } else if (!movement.coversSinceInception && movement.pnlTimeline.size >= 2) {
                                             val firstPnl = movement.pnlTimeline.firstOrNull()?.totalReturnDisplay ?: 0.0
                                             val lastPnl = movement.pnlTimeline.lastOrNull()?.totalReturnDisplay ?: 0.0
                                             val pnlWindow = lastPnl - firstPnl
-                                            val firstVal = movement.totalTimeline.firstOrNull()?.value ?: 0.0
+                                            val firstVal = movement.totalTimeline.firstOrNull { it.value > 0.0 }?.value
+                                                ?: movement.totalTimeline.firstOrNull()?.value
+                                                ?: 0.0
                                             val windowReturnPct = if (firstVal > 0.0) {
                                                 (pnlWindow / firstVal) * 100.0
                                             } else {
-                                                movement.latestReturnPercent
+                                                0.0
                                             }
                                             val amountTxt = CurrencyFormatter.formatCompact(
                                                 amount = pnlWindow,
@@ -839,7 +858,7 @@ fun OverviewScreen(
                                                 isHidden = dashboard.isBalanceHidden,
                                                 showSign = true
                                             )
-                                            "${movement.timeframe.label} · $amountTxt (${CurrencyFormatter.formatPercent(windowReturnPct)})"
+                                            "$amountTxt (${CurrencyFormatter.formatPercent(windowReturnPct)}) · Period change"
                                         } else {
                                             val gain = dashboard.totalUnrealizedGainDisplay
                                             if (gain != null) {
@@ -867,7 +886,9 @@ fun OverviewScreen(
                                 val fxModeSuffix = if (movement.ignoreFxChangesInGraph || dashboard.ignoreFxChangesInGraph) {
                                     " · Fixed FX"
                                 } else ""
-                                val inceptionSuffix = if (movement.isClampedToInception && movement.inceptionMillis != null) {
+                                val showInceptionDate = (movement.isClampedToInception || (isOverviewReturnMode && movement.coversSinceInception)) &&
+                                    movement.inceptionMillis != null
+                                val inceptionSuffix = if (showInceptionDate && movement.inceptionMillis != null) {
                                     " · Since ${CurrencyFormatter.formatDate(movement.inceptionMillis)}"
                                 } else ""
                                 Text(
@@ -894,10 +915,11 @@ fun OverviewScreen(
                         val last = previewTimelineValues.lastOrNull() ?: 0.0
                         val trendColor = when {
                             isOverviewReturnMode -> {
-                                val metric = if (movement.pnlTimeline.size >= 2) {
-                                    (movement.pnlTimeline.lastOrNull()?.totalReturnDisplay ?: 0.0) - (movement.pnlTimeline.firstOrNull()?.totalReturnDisplay ?: 0.0)
+                                val metric = if (movement.coversSinceInception || movement.pnlTimeline.size < 2) {
+                                    movement.latestTotalReturnDisplay
                                 } else {
-                                    last
+                                    (movement.pnlTimeline.lastOrNull()?.totalReturnDisplay ?: 0.0) -
+                                        (movement.pnlTimeline.firstOrNull()?.totalReturnDisplay ?: 0.0)
                                 }
                                 if (metric >= 0.0) wealthColors.gain else wealthColors.loss
                             }

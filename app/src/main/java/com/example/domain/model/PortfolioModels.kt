@@ -371,6 +371,7 @@ data class PortfolioMovementData(
     val hasAnyBuyDates: Boolean = false,
     val inceptionMillis: Long? = null,
     val isClampedToInception: Boolean = false,
+    val coversSinceInception: Boolean = false,
     val totalTimeline: List<HistoricalPoint> = emptyList(),
     val pnlTimeline: List<PnlTimelinePoint> = emptyList(),
     val assetSeries: List<AssetMovementSeries> = emptyList(),

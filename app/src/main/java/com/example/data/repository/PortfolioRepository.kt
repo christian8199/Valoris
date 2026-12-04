@@ -67,10 +67,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -282,6 +284,15 @@ class PortfolioRepository(
         }
     }
 
+    private val sessionClockFlow: Flow<Long> = flow {
+        while (true) {
+            val nowMs = System.currentTimeMillis()
+            emit(nowMs)
+            val nextBoundaryMs = 60_000L - (nowMs % 60_000L) + 150L
+            delay(nextBoundaryMs)
+        }
+    }
+
     @OptIn(FlowPreview::class)
     val dashboardFlow: Flow<PortfolioDashboardData> = combine(
         combine(
@@ -296,8 +307,9 @@ class PortfolioRepository(
             snapshotDao.observeSnapshots(),
             transactionDao.observeAllTransactions(),
             prefsRepo.preferencesFlow
-        ) { snapshots, txs, prefs -> Triple(snapshots, txs, prefs) }
-    ) { left, right ->
+        ) { snapshots, txs, prefs -> Triple(snapshots, txs, prefs) },
+        sessionClockFlow
+    ) { left, right, clockMs ->
         buildDashboardData(
             holdingEntities = left.holdings,
             quoteEntities = left.quotes,
@@ -305,7 +317,8 @@ class PortfolioRepository(
             historicalFxEntities = left.histFx,
             snapshots = right.first,
             transactionEntities = right.second,
-            prefs = right.third
+            prefs = right.third,
+            nowMillis = clockMs
         )
     }.debounce(35L).flowOn(Dispatchers.Default)
 
@@ -323,9 +336,10 @@ class PortfolioRepository(
         historicalFxEntities: List<HistoricalFxEntity> = emptyList(),
         snapshots: List<NetWorthSnapshotEntity>,
         transactionEntities: List<TransactionEntity>,
-        prefs: UserPreferences
+        prefs: UserPreferences,
+        nowMillis: Long = System.currentTimeMillis()
     ): PortfolioDashboardData {
-        val now = System.currentTimeMillis()
+        val now = nowMillis
         val displayCurrency = prefs.displayCurrency
         val quotesMap = quoteEntities.associateBy { it.symbol.uppercase(Locale.US) }
         val txsByHoldingId = transactionEntities.filter { it.holdingId != null }.groupBy { it.holdingId!! }
@@ -837,14 +851,42 @@ class PortfolioRepository(
             val rawMarketState = meta.marketState?.trim()?.uppercase(Locale.US).orEmpty()
             val regStart = meta.currentTradingPeriod?.regular?.start
             val regEnd = meta.currentTradingPeriod?.regular?.end
+            val preStart = meta.currentTradingPeriod?.pre?.start
+            val preEnd = meta.currentTradingPeriod?.pre?.end
+            val postStart = meta.currentTradingPeriod?.post?.start
+            val postEnd = meta.currentTradingPeriod?.post?.end
+            val nowSec = now / 1000L
+            val isUsSessionMeta = !cleanSym.contains('.') &&
+                !cleanSym.endsWith("=F") &&
+                !cleanSym.endsWith("=X") &&
+                isUsRegularSessionWindow(regStart, regEnd)
+            val nyCal = Calendar.getInstance(NEW_YORK_TZ).apply { timeInMillis = nowSec * 1000L }
+            val nyWeekday = nyCal.get(Calendar.DAY_OF_WEEK) in Calendar.MONDAY..Calendar.FRIDAY
+            val nyTod = nySecondsOfDay(nowSec)
+            val regDayAfterNow = regStart != null && nyDayKey(regStart) > nyDayKey(nowSec)
+            val effectiveRawState = when {
+                (rawMarketState.isBlank() || rawMarketState == "CLOSED" || rawMarketState == "UNKNOWN") &&
+                    preStart != null && preEnd != null && preEnd > preStart && nowSec in preStart until preEnd ->
+                    "PRE"
+                (rawMarketState.isBlank() || rawMarketState == "CLOSED" || rawMarketState == "UNKNOWN") &&
+                    postStart != null && postEnd != null && postEnd > postStart && nowSec in postStart until postEnd ->
+                    "POST"
+                (rawMarketState.isBlank() || rawMarketState == "CLOSED" || rawMarketState == "UNKNOWN") &&
+                    isUsSessionMeta && !regDayAfterNow && nyWeekday && nyTod in 14_400 until 34_200 ->
+                    "PRE"
+                (rawMarketState.isBlank() || rawMarketState == "CLOSED" || rawMarketState == "UNKNOWN") &&
+                    isUsSessionMeta && !regDayAfterNow && nyWeekday && nyTod in 57_600 until 72_000 ->
+                    "POST"
+                else -> rawMarketState
+            }
             val encodedMarketState = if (regStart != null && regEnd != null && regEnd > regStart) {
-                "$rawMarketState|$regStart|$regEnd"
+                "$effectiveRawState|$regStart|$regEnd"
             } else {
-                rawMarketState.ifBlank { "UNKNOWN" }
+                effectiveRawState.ifBlank { "UNKNOWN" }
             }
 
             val rawExtendedPrice = extractExtendedHoursPrice(
-                marketState = rawMarketState,
+                marketState = effectiveRawState,
                 regularMarketPrice = rawPrice,
                 regularMarketTimeSec = meta.regularMarketTime,
                 regularStartSec = regStart,
@@ -1641,6 +1683,7 @@ class PortfolioRepository(
             hasAnyBuyDates = hasAnyBuyDates,
             inceptionMillis = inceptionMillis,
             isClampedToInception = windowSpec.isClampedToInception,
+            coversSinceInception = windowSpec.coversSinceInception,
             totalTimeline = replay.totalTimeline,
             pnlTimeline = replay.pnlTimeline,
             assetSeries = assetSeries,
@@ -4334,17 +4377,22 @@ class PortfolioRepository(
             val regEnd = parts.getOrNull(2)?.toLongOrNull()
             val isUsEquity = assetClass != AssetClass.CASH &&
                 !cleanSymbol.contains('.') &&
-                isUsRegularSessionWindow(regStart, regEnd)
+                (isUsRegularSessionWindow(regStart, regEnd) ||
+                    (regStart == null && regEnd == null && (assetClass == AssetClass.STOCK || assetClass == AssetClass.ETF)))
             val isStaleCachedUsEquity = isUsEquity &&
                 fetchedAtSec != null &&
                 (nowSec - fetchedAtSec) > 180L
+            // Only a CLOSED quote observed during regular NYSE/NASDAQ hours (09:30-16:00 ET) proves a market holiday.
             val sameDayHolidayClosure = isUsEquity &&
                 stateToken == "CLOSED" &&
                 fetchedAtSec != null &&
                 nyDayKey(fetchedAtSec) == nyDayKey(nowSec) &&
-                nySecondsOfDay(fetchedAtSec) in 14_400 until 72_000
+                nySecondsOfDay(fetchedAtSec) in 34_200 until 57_600
+            val regDayAfterNow = isUsEquity &&
+                regStart != null &&
+                nyDayKey(regStart) > nyDayKey(nowSec)
 
-            if (isStaleCachedUsEquity && regStart != null && regEnd != null) {
+            if (isStaleCachedUsEquity) {
                 val nowCal = Calendar.getInstance(NEW_YORK_TZ).apply {
                     timeInMillis = nowSec * 1000L
                 }
@@ -4356,10 +4404,10 @@ class PortfolioRepository(
                 if (nowDay == Calendar.SUNDAY) {
                     return if (nowTod >= 72_000) MarketStatus.OVERNIGHT else MarketStatus.CLOSED
                 }
-                if (sameDayHolidayClosure) {
+                if (sameDayHolidayClosure || regDayAfterNow) {
                     return MarketStatus.CLOSED
                 }
-                if (nyDayKey(nowSec) == nyDayKey(regStart)) {
+                if (regStart != null && regEnd != null && nyDayKey(nowSec) == nyDayKey(regStart)) {
                     return when {
                         nowSec < regStart -> if (nowTod >= 14_400) MarketStatus.PRE_MARKET else MarketStatus.OVERNIGHT
                         nowSec <= regEnd -> MarketStatus.OPEN
@@ -4381,8 +4429,19 @@ class PortfolioRepository(
                 "PRE", "PREPRE" -> MarketStatus.PRE_MARKET
                 "POST", "POSTPOST" -> MarketStatus.POST_MARKET
                 "CLOSED" -> {
-                    if (isUsEquity && !sameDayHolidayClosure && isUsOvernightHourNewYork(nowSec)) {
-                        MarketStatus.OVERNIGHT
+                    if (isUsEquity && !sameDayHolidayClosure) {
+                        val nowCal = Calendar.getInstance(NEW_YORK_TZ).apply {
+                            timeInMillis = nowSec * 1000L
+                        }
+                        val nowDay = nowCal.get(Calendar.DAY_OF_WEEK)
+                        val nowTod = nySecondsOfDay(nowSec)
+                        val isWeekday = nowDay in Calendar.MONDAY..Calendar.FRIDAY
+                        when {
+                            isUsOvernightHourNewYork(nowSec) -> MarketStatus.OVERNIGHT
+                            !regDayAfterNow && isWeekday && nowTod in 14_400 until 34_200 -> MarketStatus.PRE_MARKET
+                            !regDayAfterNow && isWeekday && nowTod in 57_600 until 72_000 -> MarketStatus.POST_MARKET
+                            else -> MarketStatus.CLOSED
+                        }
                     } else {
                         MarketStatus.CLOSED
                     }
@@ -4700,7 +4759,8 @@ class PortfolioRepository(
             val bucketSeconds: Long,
             val useMonthlyBucketStart: Boolean,
             val clampStartSec: Long?,
-            val isClampedToInception: Boolean
+            val isClampedToInception: Boolean,
+            val coversSinceInception: Boolean = false
         )
 
         internal fun resolvePortfolioInceptionMillis(
@@ -4730,18 +4790,23 @@ class PortfolioRepository(
             nowSec: Long = System.currentTimeMillis() / 1000L
         ): EffectiveMovementWindow {
             if (!respectBuyDates || inceptionMillis == null) {
+                val requestedStartSec = chartWindowStartSec(requestedTimeframe, nowSec)
+                val coversInception = requestedTimeframe == ChartTimeframe.ALL ||
+                    (inceptionMillis != null && requestedStartSec <= (inceptionMillis / 1000L).coerceAtMost(nowSec))
                 return EffectiveMovementWindow(
                     fetchTimeframe = requestedTimeframe,
                     axisTimeframe = requestedTimeframe,
                     bucketSeconds = defaultBucketSecondsFor(requestedTimeframe),
                     useMonthlyBucketStart = requestedTimeframe == ChartTimeframe.ALL,
                     clampStartSec = null,
-                    isClampedToInception = false
+                    isClampedToInception = false,
+                    coversSinceInception = coversInception
                 )
             }
 
             val inceptionSec = (inceptionMillis / 1000L).coerceAtMost(nowSec)
             val requestedStartSec = chartWindowStartSec(requestedTimeframe, nowSec)
+            val coversInception = requestedStartSec <= inceptionSec || requestedTimeframe == ChartTimeframe.ALL
             val isClamped = requestedStartSec < inceptionSec
             if (!isClamped) {
                 return EffectiveMovementWindow(
@@ -4750,7 +4815,8 @@ class PortfolioRepository(
                     bucketSeconds = defaultBucketSecondsFor(requestedTimeframe),
                     useMonthlyBucketStart = requestedTimeframe == ChartTimeframe.ALL,
                     clampStartSec = null,
-                    isClampedToInception = false
+                    isClampedToInception = false,
+                    coversSinceInception = coversInception
                 )
             }
 
@@ -4781,7 +4847,8 @@ class PortfolioRepository(
                 bucketSeconds = defaultBucketSecondsFor(axisTimeframe),
                 useMonthlyBucketStart = axisTimeframe == ChartTimeframe.ALL,
                 clampStartSec = inceptionSec,
-                isClampedToInception = true
+                isClampedToInception = true,
+                coversSinceInception = true
             )
         }
 

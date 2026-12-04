@@ -2801,6 +2801,7 @@ class PortfolioMathTest {
             nowSec = nowSec
         )
         assertTrue(allClamped.isClampedToInception)
+        assertTrue(allClamped.coversSinceInception)
         assertEquals(nowSec - 14L * daySec, allClamped.clampStartSec)
         assertEquals(com.example.domain.model.ChartTimeframe.MONTH, allClamped.fetchTimeframe)
         assertEquals(com.example.domain.model.ChartTimeframe.MONTH, allClamped.axisTimeframe)
@@ -2815,10 +2816,11 @@ class PortfolioMathTest {
             nowSec = nowSec
         )
         assertTrue(threeDayClamped.isClampedToInception)
+        assertTrue(threeDayClamped.coversSinceInception)
         assertEquals(com.example.domain.model.ChartTimeframe.FIVE_DAYS, threeDayClamped.axisTimeframe)
         assertEquals(3600L, threeDayClamped.bucketSeconds)
 
-        // Shorter window (5D) inside a 14-day portfolio is not clamped
+        // Shorter window (5D) inside a 14-day portfolio is not clamped and does not cover inception
         val fiveDayUnclamped = com.example.data.repository.PortfolioRepository.resolveEffectiveMovementWindow(
             requestedTimeframe = com.example.domain.model.ChartTimeframe.FIVE_DAYS,
             respectBuyDates = true,
@@ -2826,7 +2828,18 @@ class PortfolioMathTest {
             nowSec = nowSec
         )
         assertEquals(false, fiveDayUnclamped.isClampedToInception)
+        assertEquals(false, fiveDayUnclamped.coversSinceInception)
         assertEquals(null, fiveDayUnclamped.clampStartSec)
+
+        // Exact boundary (requested 5D == inception 5 days ago) covers since inception without clamping
+        val exactBoundary = com.example.data.repository.PortfolioRepository.resolveEffectiveMovementWindow(
+            requestedTimeframe = com.example.domain.model.ChartTimeframe.FIVE_DAYS,
+            respectBuyDates = true,
+            inceptionMillis = (nowSec - 5L * daySec) * 1000L,
+            nowSec = nowSec
+        )
+        assertEquals(false, exactBoundary.isClampedToInception)
+        assertTrue(exactBoundary.coversSinceInception)
 
         // With Track Trade Dates OFF, ALL is never clamped (full historical backtest preserved)
         val backtestAll = com.example.data.repository.PortfolioRepository.resolveEffectiveMovementWindow(
@@ -2836,7 +2849,7 @@ class PortfolioMathTest {
             nowSec = nowSec
         )
         assertEquals(false, backtestAll.isClampedToInception)
-        assertEquals(null, backtestAll.clampStartSec)
+        assertTrue(backtestAll.coversSinceInception)
         assertEquals(com.example.domain.model.ChartTimeframe.ALL, backtestAll.fetchTimeframe)
         assertEquals(true, backtestAll.useMonthlyBucketStart)
 
@@ -2905,8 +2918,8 @@ class PortfolioMathTest {
             com.example.domain.model.HistoricalPoint(1_700_172_800L, 1_400.0)
         )
 
-        // 1. At rest (no touch): period delta from start of window to end
-        val atRest = com.example.ui.screens.computePnlDisplaySnapshot(
+        // 1a. At rest (shorter than inception): period delta + matching period return % + Δ mode
+        val atRestPeriod = com.example.ui.screens.computePnlDisplaySnapshot(
             pnlTimeline = pnlTimeline,
             totalTimeline = totalTimeline,
             totalScrubIndex = null,
@@ -2916,16 +2929,44 @@ class PortfolioMathTest {
             latestRealizedPnlDisplay = 70.0,
             latestAssetPnlDisplay = 360.0,
             latestFxPnlDisplay = 40.0,
-            latestReturnPercent = 40.0
+            latestReturnPercent = 40.0,
+            coversSinceInception = false
         )
-        assertEquals(false, atRest.isRanging)
-        assertEquals(false, atRest.isScrubbing)
-        assertEquals(300.0, atRest.pnlDisplay, 0.001)
-        assertEquals(250.0, atRest.unrealizedDisplay, 0.001)
-        assertEquals(50.0, atRest.realizedDisplay, 0.001)
-        assertEquals(270.0, atRest.assetPnlDisplay, 0.001)
-        assertEquals(30.0, atRest.fxPnlDisplay, 0.001)
-        assertEquals(40.0, atRest.returnPercent, 0.001)
+        assertEquals(false, atRestPeriod.isRanging)
+        assertEquals(false, atRestPeriod.isScrubbing)
+        assertEquals(false, atRestPeriod.isSinceInception)
+        assertEquals(true, atRestPeriod.isPeriodChange)
+        assertEquals(300.0, atRestPeriod.pnlDisplay, 0.001)
+        assertEquals(250.0, atRestPeriod.unrealizedDisplay, 0.001)
+        assertEquals(50.0, atRestPeriod.realizedDisplay, 0.001)
+        assertEquals(270.0, atRestPeriod.assetPnlDisplay, 0.001)
+        assertEquals(30.0, atRestPeriod.fxPnlDisplay, 0.001)
+        assertEquals((300.0 / 1_100.0) * 100.0, atRestPeriod.returnPercent, 0.001)
+
+        // 1b. At rest (at or past inception): current cumulative P&L + cumulative return %
+        val atRestSinceInception = com.example.ui.screens.computePnlDisplaySnapshot(
+            pnlTimeline = pnlTimeline,
+            totalTimeline = totalTimeline,
+            totalScrubIndex = null,
+            totalRange = null,
+            latestTotalReturnDisplay = 400.0,
+            latestUnrealizedPnlDisplay = 330.0,
+            latestRealizedPnlDisplay = 70.0,
+            latestAssetPnlDisplay = 360.0,
+            latestFxPnlDisplay = 40.0,
+            latestReturnPercent = 40.0,
+            coversSinceInception = true
+        )
+        assertEquals(false, atRestSinceInception.isRanging)
+        assertEquals(false, atRestSinceInception.isScrubbing)
+        assertEquals(true, atRestSinceInception.isSinceInception)
+        assertEquals(false, atRestSinceInception.isPeriodChange)
+        assertEquals(400.0, atRestSinceInception.pnlDisplay, 0.001)
+        assertEquals(330.0, atRestSinceInception.unrealizedDisplay, 0.001)
+        assertEquals(70.0, atRestSinceInception.realizedDisplay, 0.001)
+        assertEquals(360.0, atRestSinceInception.assetPnlDisplay, 0.001)
+        assertEquals(40.0, atRestSinceInception.fxPnlDisplay, 0.001)
+        assertEquals(40.0, atRestSinceInception.returnPercent, 0.001)
 
         // 2. One-finger sweep: exact cumulative point P&L, chips, and point return %
         val oneFingerMid = com.example.ui.screens.computePnlDisplaySnapshot(
@@ -3038,6 +3079,93 @@ class PortfolioMathTest {
         assertEquals(10.0, result.pnlTimeline[1].returnPercentAtPoint!!, 0.01)
         assertEquals(25.0, result.pnlTimeline[2].returnPercentAtPoint!!, 0.01)
         assertEquals(result.latestReturnPercent, result.pnlTimeline.last().returnPercentAtPoint!!, 0.001)
+    }
+
+    @Test
+    fun pre_market_lagging_yahoo_closed_resolves_to_pre_market() {
+        val nyTz = java.util.TimeZone.getTimeZone("America/New_York")
+        fun nyEpochSec(year: Int, monthZeroBased: Int, day: Int, hour: Int, minute: Int): Long {
+            val cal = java.util.Calendar.getInstance(nyTz)
+            cal.clear()
+            cal.set(year, monthZeroBased, day, hour, minute, 0)
+            return cal.timeInMillis / 1000L
+        }
+
+        val MarketPre = com.example.domain.model.MarketStatus.PRE_MARKET
+        val MarketPost = com.example.domain.model.MarketStatus.POST_MARKET
+        val MarketClosed = com.example.domain.model.MarketStatus.CLOSED
+
+        // Friday Dec 4, 2026 regular session 09:30-16:00 ET
+        val friRegStart = nyEpochSec(2026, java.util.Calendar.DECEMBER, 4, 9, 30)
+        val friRegEnd = nyEpochSec(2026, java.util.Calendar.DECEMBER, 4, 16, 0)
+        val fri0405 = nyEpochSec(2026, java.util.Calendar.DECEMBER, 4, 4, 5)
+        val fri0408 = nyEpochSec(2026, java.util.Calendar.DECEMBER, 4, 4, 8)
+        val fri0415 = nyEpochSec(2026, java.util.Calendar.DECEMBER, 4, 4, 15)
+
+        // Yahoo returned CLOSED at 04:05 ET (fresh 3 min later at 04:08 ET) -> PRE_MARKET
+        assertEquals(
+            MarketPre,
+            com.example.data.repository.PortfolioRepository.resolveMarketStatus(
+                encodedMarketState = "CLOSED|$friRegStart|$friRegEnd",
+                nowSec = fri0408,
+                symbol = "VT",
+                assetClass = com.example.domain.model.AssetClass.ETF,
+                fetchedAtSec = fri0405
+            )
+        )
+
+        // Same 04:05 ET CLOSED quote checked 10 minutes later (stale) is NOT flagged as holiday -> PRE_MARKET
+        assertEquals(
+            MarketPre,
+            com.example.data.repository.PortfolioRepository.resolveMarketStatus(
+                encodedMarketState = "CLOSED|$friRegStart|$friRegEnd",
+                nowSec = fri0415,
+                symbol = "VT",
+                assetClass = com.example.domain.model.AssetClass.ETF,
+                fetchedAtSec = fri0405
+            )
+        )
+
+        // Even without regStart/regEnd bounds, US ETF/STOCK at 04:08 ET resolves to PRE_MARKET
+        assertEquals(
+            MarketPre,
+            com.example.data.repository.PortfolioRepository.resolveMarketStatus(
+                encodedMarketState = "CLOSED",
+                nowSec = fri0408,
+                symbol = "VT",
+                assetClass = com.example.domain.model.AssetClass.ETF,
+                fetchedAtSec = fri0405
+            )
+        )
+
+        // Post-Market lag (16:30 ET with fresh CLOSED) resolves to POST_MARKET
+        val fri1629 = nyEpochSec(2026, java.util.Calendar.DECEMBER, 4, 16, 29)
+        val fri1630 = nyEpochSec(2026, java.util.Calendar.DECEMBER, 4, 16, 30)
+        assertEquals(
+            MarketPost,
+            com.example.data.repository.PortfolioRepository.resolveMarketStatus(
+                encodedMarketState = "CLOSED|$friRegStart|$friRegEnd",
+                nowSec = fri1630,
+                symbol = "VT",
+                assetClass = com.example.domain.model.AssetClass.ETF,
+                fetchedAtSec = fri1629
+            )
+        )
+
+        // When Yahoo already rolled regular session to the NEXT trading day (skipping today as a holiday), stays CLOSED
+        val thuHoliday0700 = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 26, 7, 0)
+        val friNextRegStart = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 27, 9, 30)
+        val friNextRegEnd = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 27, 16, 0)
+        assertEquals(
+            MarketClosed,
+            com.example.data.repository.PortfolioRepository.resolveMarketStatus(
+                encodedMarketState = "CLOSED|$friNextRegStart|$friNextRegEnd",
+                nowSec = thuHoliday0700,
+                symbol = "VT",
+                assetClass = com.example.domain.model.AssetClass.ETF,
+                fetchedAtSec = thuHoliday0700 - 30L
+            )
+        )
     }
 }
 

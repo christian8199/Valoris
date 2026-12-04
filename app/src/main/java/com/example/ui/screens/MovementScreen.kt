@@ -486,7 +486,8 @@ fun MovementScreen(
                             latestRealizedPnlDisplay = movement.latestRealizedPnlDisplay,
                             latestAssetPnlDisplay = movement.latestAssetPnlDisplay,
                             latestFxPnlDisplay = movement.latestFxPnlDisplay,
-                            latestReturnPercent = movement.latestReturnPercent
+                            latestReturnPercent = movement.latestReturnPercent,
+                            coversSinceInception = movement.coversSinceInception
                         )
                         val isRanging = pnlSnapshot.isRanging
                         val isScrubbing = pnlSnapshot.isScrubbing
@@ -519,10 +520,12 @@ fun MovementScreen(
                                     text = when {
                                         isRanging -> "P&L RANGE CHANGE (${movement.timeframe.label})"
                                         isScrubbing -> "PROFIT & LOSS AT POINT"
-                                        else -> "TOTAL PROFIT & LOSS (${movement.timeframe.label})"
+                                        pnlSnapshot.isSinceInception -> "TOTAL PROFIT & LOSS (Since Inception)"
+                                        else -> "PROFIT & LOSS CHANGES (${movement.timeframe.label})"
                                     },
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.testTag("movement_pnl_header")
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
@@ -561,8 +564,18 @@ fun MovementScreen(
                                             timezoneId = movement.marketTimezoneId,
                                             timezoneMode = dashboard.chartTimezoneMode
                                         )
-                                        if (isScrubbing) "On $scrubLabel · Point P&L" else "Unrealized + Realized · 2 fingers for range"
-                                    } ?: "Unrealized + Realized Return"
+                                        when {
+                                            isScrubbing -> "On $scrubLabel · Point P&L"
+                                            pnlSnapshot.isSinceInception -> movement.inceptionMillis?.let {
+                                                "Since ${CurrencyFormatter.formatDate(it)} · 2 fingers for range"
+                                            } ?: "Current Unrealized + Realized · 2 fingers for range"
+                                            else -> "${movement.timeframe.label} change · 2 fingers for range"
+                                        }
+                                    } ?: if (pnlSnapshot.isSinceInception) {
+                                        "Current Unrealized + Realized Return"
+                                    } else {
+                                        "${movement.timeframe.label} Profit & Loss Change"
+                                    }
                                 }
                                 val fxSuffix = if (movement.ignoreFxChangesInGraph || dashboard.ignoreFxChangesInGraph) {
                                     " · Fixed FX"
@@ -595,6 +608,7 @@ fun MovementScreen(
                                         text = when {
                                             isRanging -> "Range Return"
                                             isScrubbing -> "Point Return"
+                                            pnlSnapshot.isPeriodChange -> "Period Return"
                                             movement.useMoneyWeightedReturn -> "MWR Return"
                                             else -> "Cost Return"
                                         },
@@ -618,7 +632,7 @@ fun MovementScreen(
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
                             ) {
                                 Text(
-                                    text = "${if (isRanging) "Unrealized Δ" else "Unrealized"}: ${
+                                    text = "${if (pnlSnapshot.isPeriodChange) "Unrealized Δ" else "Unrealized"}: ${
                                         CurrencyFormatter.formatCompact(
                                             amount = unrealVal,
                                             currencyCode = dashboard.displayCurrency.code,
@@ -636,7 +650,7 @@ fun MovementScreen(
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
                             ) {
                                 Text(
-                                    text = "${if (isRanging) "Realized Δ" else "Realized"}: ${
+                                    text = "${if (pnlSnapshot.isPeriodChange) "Realized Δ" else "Realized"}: ${
                                         CurrencyFormatter.formatCompact(
                                             amount = realVal,
                                             currencyCode = dashboard.displayCurrency.code,
@@ -656,7 +670,7 @@ fun MovementScreen(
                                     modifier = Modifier.testTag("movement_asset_pnl_chip")
                                 ) {
                                     Text(
-                                        text = "${if (isRanging) "Asset Δ" else "Asset P&L"}: ${
+                                        text = "${if (pnlSnapshot.isPeriodChange) "Asset Δ" else "Asset P&L"}: ${
                                             CurrencyFormatter.formatCompact(
                                                 amount = assetPnlVal,
                                                 currencyCode = dashboard.displayCurrency.code,
@@ -675,7 +689,7 @@ fun MovementScreen(
                                     modifier = Modifier.testTag("movement_fx_pnl_chip")
                                 ) {
                                     Text(
-                                        text = "${if (isRanging) "FX Δ" else "FX P&L"}: ${
+                                        text = "${if (pnlSnapshot.isPeriodChange) "FX Δ" else "FX P&L"}: ${
                                             CurrencyFormatter.formatCompact(
                                                 amount = fxPnlVal,
                                                 currencyCode = dashboard.displayCurrency.code,
@@ -1047,7 +1061,9 @@ internal data class PnlDisplaySnapshot(
     val fxPnlDisplay: Double,
     val returnPercent: Double,
     val isRanging: Boolean,
-    val isScrubbing: Boolean
+    val isScrubbing: Boolean,
+    val isSinceInception: Boolean,
+    val isPeriodChange: Boolean
 )
 
 internal fun computePnlDisplaySnapshot(
@@ -1060,7 +1076,8 @@ internal fun computePnlDisplaySnapshot(
     latestRealizedPnlDisplay: Double,
     latestAssetPnlDisplay: Double,
     latestFxPnlDisplay: Double,
-    latestReturnPercent: Double
+    latestReturnPercent: Double,
+    coversSinceInception: Boolean = false
 ): PnlDisplaySnapshot {
     val rangeStartPnl = totalRange?.let { pnlTimeline.getOrNull(it.first) }
     val rangeEndPnl = totalRange?.let { pnlTimeline.getOrNull(it.last) }
@@ -1076,7 +1093,9 @@ internal fun computePnlDisplaySnapshot(
             fxPnlDisplay = rangeEndPnl.fxPnlDisplay - rangeStartPnl.fxPnlDisplay,
             returnPercent = pct,
             isRanging = true,
-            isScrubbing = false
+            isScrubbing = false,
+            isSinceInception = false,
+            isPeriodChange = true
         )
     }
 
@@ -1094,22 +1113,46 @@ internal fun computePnlDisplaySnapshot(
             fxPnlDisplay = scrubPnl.fxPnlDisplay,
             returnPercent = pct,
             isRanging = false,
-            isScrubbing = true
+            isScrubbing = true,
+            isSinceInception = false,
+            isPeriodChange = false
+        )
+    }
+
+    if (coversSinceInception) {
+        return PnlDisplaySnapshot(
+            pnlDisplay = latestTotalReturnDisplay,
+            unrealizedDisplay = latestUnrealizedPnlDisplay,
+            realizedDisplay = latestRealizedPnlDisplay,
+            assetPnlDisplay = latestAssetPnlDisplay,
+            fxPnlDisplay = latestFxPnlDisplay,
+            returnPercent = latestReturnPercent,
+            isRanging = false,
+            isScrubbing = false,
+            isSinceInception = true,
+            isPeriodChange = false
         )
     }
 
     val firstPnl = pnlTimeline.firstOrNull()
     val lastPnl = pnlTimeline.lastOrNull()
     return if (firstPnl != null && lastPnl != null) {
+        val pnl = lastPnl.totalReturnDisplay - firstPnl.totalReturnDisplay
+        val startBaseVal = totalTimeline.firstOrNull { it.value > 0.0 }?.value
+            ?: totalTimeline.firstOrNull()?.value
+            ?: 0.0
+        val periodPct = if (startBaseVal > 0.0) (pnl / startBaseVal) * 100.0 else 0.0
         PnlDisplaySnapshot(
-            pnlDisplay = lastPnl.totalReturnDisplay - firstPnl.totalReturnDisplay,
+            pnlDisplay = pnl,
             unrealizedDisplay = lastPnl.unrealizedDisplay - firstPnl.unrealizedDisplay,
             realizedDisplay = lastPnl.realizedDisplay - firstPnl.realizedDisplay,
             assetPnlDisplay = lastPnl.assetPnlDisplay - firstPnl.assetPnlDisplay,
             fxPnlDisplay = lastPnl.fxPnlDisplay - firstPnl.fxPnlDisplay,
-            returnPercent = latestReturnPercent,
+            returnPercent = periodPct,
             isRanging = false,
-            isScrubbing = false
+            isScrubbing = false,
+            isSinceInception = false,
+            isPeriodChange = true
         )
     } else {
         PnlDisplaySnapshot(
@@ -1120,7 +1163,9 @@ internal fun computePnlDisplaySnapshot(
             fxPnlDisplay = latestFxPnlDisplay,
             returnPercent = latestReturnPercent,
             isRanging = false,
-            isScrubbing = false
+            isScrubbing = false,
+            isSinceInception = false,
+            isPeriodChange = false
         )
     }
 }
