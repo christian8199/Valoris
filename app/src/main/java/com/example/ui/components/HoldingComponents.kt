@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,7 +24,8 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Diamond
 import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.PieChart
-import androidx.compose.material.icons.filled.WbTwilight
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -49,6 +52,7 @@ import com.example.ui.theme.LocalWealthColors
 import com.example.ui.theme.NumericTextStyles
 import com.example.util.CurrencyFormatter
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HoldingLedgerCard(
     item: ValuedHolding,
@@ -182,27 +186,27 @@ fun HoldingLedgerCard(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.Top
             ) {
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
-                        .background(accent.copy(alpha = 0.14f), RoundedCornerShape(12.dp)),
+                        .size(36.dp)
+                        .background(accent.copy(alpha = 0.14f), RoundedCornerShape(10.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = iconForAssetClass(holding.assetClass),
                         contentDescription = holding.assetClass.singularName,
                         tint = accent,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
 
-                Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(10.dp))
 
                 Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                    FlowRow(
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
@@ -211,19 +215,33 @@ fun HoldingLedgerCard(
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
+                            modifier = Modifier.align(Alignment.CenterVertically)
                         )
-                        AssetClassPill(
-                            label = holding.assetClass.singularName,
-                            color = accent
-                        )
+                        Box(modifier = Modifier.align(Alignment.CenterVertically)) {
+                            AssetClassPill(
+                                label = holding.assetClass.singularName,
+                                color = accent
+                            )
+                        }
+                        item.marketStatus?.let { market ->
+                            MarketStateBadge(
+                                marketStatus = market,
+                                modifier = Modifier.align(Alignment.CenterVertically)
+                            )
+                        }
+                        if (item.show24hMarketBadge) {
+                            ExtendedHoursBadge(
+                                modifier = Modifier.align(Alignment.CenterVertically)
+                            )
+                        }
                         if (item.quoteStatus == QuoteStatus.CACHED) {
                             Text(
                                 text = "CACHED",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
-                                softWrap = false
+                                softWrap = false,
+                                modifier = Modifier.align(Alignment.CenterVertically)
                             )
                         }
                     }
@@ -237,9 +255,16 @@ fun HoldingLedgerCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+            }
 
-                    Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
                     val showDualSessionPrices = !isCash &&
                         item.extendedPriceNative != null &&
                         (item.marketStatus == MarketStatus.PRE_MARKET ||
@@ -286,7 +311,7 @@ fun HoldingLedgerCard(
                             )
                         }
 
-                        Spacer(modifier = Modifier.height(2.dp))
+                        Spacer(modifier = Modifier.height(3.dp))
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -315,22 +340,9 @@ fun HoldingLedgerCard(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-
-                    item.marketStatus?.let { market ->
-                        Spacer(modifier = Modifier.height(5.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            MarketStateBadge(marketStatus = market)
-                            if (item.show24hMarketBadge) {
-                                ExtendedHoursBadge()
-                            }
-                        }
-                    }
                 }
 
-                Spacer(modifier = Modifier.width(10.dp))
+                Spacer(modifier = Modifier.width(12.dp))
 
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
@@ -472,13 +484,22 @@ fun MarketStateBadge(
             .background(containerColor, BadgeShape6)
             .padding(horizontal = 6.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(6.dp)
-                .background(dotColor, CircleShape)
-        )
+        if (marketStatus == MarketStatus.OPEN) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .background(dotColor, CircleShape)
+            )
+        } else {
+            Icon(
+                imageVector = iconForExtendedSession(marketStatus),
+                contentDescription = null,
+                tint = dotColor,
+                modifier = Modifier.size(11.dp)
+            )
+        }
         Text(
             text = labelText,
             style = MaterialTheme.typography.labelSmall,
@@ -508,8 +529,9 @@ fun ExtendedHoursBadge(
 }
 
 fun iconForExtendedSession(marketStatus: MarketStatus): ImageVector = when (marketStatus) {
-    MarketStatus.PRE_MARKET -> Icons.Filled.WbTwilight
-    MarketStatus.POST_MARKET, MarketStatus.CLOSED -> Icons.Filled.NightsStay
+    MarketStatus.PRE_MARKET -> Icons.Filled.WbSunny
+    MarketStatus.POST_MARKET -> Icons.Filled.NightsStay
+    MarketStatus.CLOSED -> Icons.Filled.Schedule
     MarketStatus.OPEN -> Icons.AutoMirrored.Filled.ShowChart
 }
 

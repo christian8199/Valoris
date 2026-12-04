@@ -573,6 +573,48 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
         setIgnoreFxChangesInGraph(!current)
     }
 
+    fun setAllocationChartMode(mode: com.example.domain.model.AllocationChartMode) {
+        viewModelScope.launch {
+            repository.setAllocationChartMode(mode)
+        }
+    }
+
+    fun createCustomAllocationGroup(
+        name: String,
+        colorIndex: Int,
+        initialHoldingIds: List<Long> = emptyList()
+    ) {
+        viewModelScope.launch {
+            repository.createCustomAllocationGroup(
+                name = name,
+                colorIndex = colorIndex,
+                initialHoldingIds = initialHoldingIds
+            )
+        }
+    }
+
+    fun updateCustomAllocationGroup(groupId: String, name: String, colorIndex: Int) {
+        viewModelScope.launch {
+            repository.updateCustomAllocationGroup(
+                groupId = groupId,
+                name = name,
+                colorIndex = colorIndex
+            )
+        }
+    }
+
+    fun deleteCustomAllocationGroup(groupId: String) {
+        viewModelScope.launch {
+            repository.deleteCustomAllocationGroup(groupId)
+        }
+    }
+
+    fun toggleHoldingInCustomGroup(groupId: String, holdingId: Long) {
+        viewModelScope.launch {
+            repository.toggleHoldingInCustomGroup(groupId = groupId, holdingId = holdingId)
+        }
+    }
+
     fun unlockWithBiometric() {
         pinLockoutJob?.cancel()
         _pinLockoutRemainingSeconds.value = 0
@@ -1059,14 +1101,18 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
                 historyWithMeta.points
             }
             val costBaseline = averageCostPerUnit?.takeIf { it > 0.0 }
-            val baseOverlay = PortfolioRepository.computeChartExtendedHoursOverlay(
-                history = historyWithMeta,
-                points = scaledPoints,
-                scaleFactor = scaleFactor
-            )
+            val showExtendedShading = includeExtended &&
+                (timeframe == ChartTimeframe.ONE_DAY || timeframe == ChartTimeframe.FIVE_DAYS)
+            val baseOverlay = if (showExtendedShading) {
+                PortfolioRepository.computeChartExtendedHoursOverlay(
+                    history = historyWithMeta,
+                    points = scaledPoints,
+                    scaleFactor = scaleFactor
+                )
+            } else null
             val overlay = ChartExtendedHoursOverlay(
-                isOutsideRegularHours = if (includeExtended) (baseOverlay?.isOutsideRegularHours ?: emptyList()) else emptyList(),
-                regularCloseBaselineValue = costBaseline ?: (if (includeExtended) baseOverlay?.regularCloseBaselineValue else null)
+                isOutsideRegularHours = baseOverlay?.isOutsideRegularHours ?: emptyList(),
+                regularCloseBaselineValue = costBaseline ?: baseOverlay?.regularCloseBaselineValue
             ).takeIf { it.regularCloseBaselineValue != null || it.isOutsideRegularHours.isNotEmpty() }
             _detailState.value = _detailState.value?.let { state ->
                 if (state.holdingId == holdingId && state.timeframe == timeframe) {

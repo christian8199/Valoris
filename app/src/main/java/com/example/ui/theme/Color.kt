@@ -65,3 +65,26 @@ val DarkStockColor = Color(0xFF47B892)
 val DarkEtfColor = Color(0xFF5FA8D3)
 val DarkCashColor = Color(0xFF8CA69B)
 val DarkCommodityColor = Color(0xFFD4B259)
+
+// Custom Allocation Group Palettes (Light & Dark calibrated)
+val LightCustomGroupColors = listOf(
+    Color(0xFF1D4E42), // Forest Obsidian
+    Color(0xFF2E6B8A), // Deep Teal
+    Color(0xFFB5892E), // Burnished Gold
+    Color(0xFFB6533E), // Warm Terracotta
+    Color(0xFF4A5F8C), // Indigo Slate
+    Color(0xFF6B8478), // Sage
+    Color(0xFF7D4E7A), // Muted Plum
+    Color(0xFF3E7A5D)  // Pine
+)
+
+val DarkCustomGroupColors = listOf(
+    Color(0xFF47B892), // Mint Jade
+    Color(0xFF5FA8D3), // Sky Cobalt
+    Color(0xFFD4B259), // Champagne Gold
+    Color(0xFFE07A62), // Soft Coral
+    Color(0xFF7F99CF), // Periwinkle Slate
+    Color(0xFF8CA69B), // Mist Sage
+    Color(0xFFB584B1), // Orchid Plum
+    Color(0xFF67C292)  // Seafoam
+)

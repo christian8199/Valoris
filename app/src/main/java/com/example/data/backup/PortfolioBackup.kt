@@ -4,9 +4,11 @@ import com.example.data.local.HoldingEntity
 import com.example.data.local.NetWorthSnapshotEntity
 import com.example.data.local.TransactionEntity
 import com.example.data.local.UserPreferences
+import com.example.domain.model.AllocationChartMode
 import com.example.domain.model.AssetClass
 import com.example.domain.model.ChartTimeframe
 import com.example.domain.model.ChartTimezoneMode
+import com.example.domain.model.CustomAllocationGroup
 import com.example.domain.model.MovementGraphMode
 import com.example.domain.model.RefreshInterval
 import com.example.domain.model.SupportedCurrency
@@ -179,6 +181,30 @@ data class BackupSnapshot(
 }
 
 @JsonClass(generateAdapter = true)
+data class BackupCustomAllocationGroup(
+    val id: String,
+    val name: String,
+    val colorIndex: Int = 0,
+    val holdingIds: List<Long> = emptyList()
+) {
+    fun toDomain(holdingIdRemap: Map<Long, Long> = emptyMap()): CustomAllocationGroup = CustomAllocationGroup(
+        id = id.trim(),
+        name = name.trim(),
+        colorIndex = colorIndex,
+        holdingIds = holdingIds.map { oldId -> holdingIdRemap[oldId] ?: oldId }.distinct()
+    )
+
+    companion object {
+        fun fromDomain(group: CustomAllocationGroup): BackupCustomAllocationGroup = BackupCustomAllocationGroup(
+            id = group.id,
+            name = group.name,
+            colorIndex = group.colorIndex,
+            holdingIds = group.holdingIds
+        )
+    }
+}
+
+@JsonClass(generateAdapter = true)
 data class BackupPreferences(
     val displayCurrency: String = SupportedCurrency.IDR.code,
     val isBalanceHidden: Boolean = false,
@@ -191,7 +217,9 @@ data class BackupPreferences(
     val overviewGraphMode: String = MovementGraphMode.ASSET_VALUE.name,
     val defaultChartTimeframe: String = ChartTimeframe.MONTH.name,
     val chartTimezoneMode: String = ChartTimezoneMode.DEVICE_TIME.name,
-    val ignoreFxChangesInGraph: Boolean = false
+    val ignoreFxChangesInGraph: Boolean = false,
+    val allocationChartMode: String = AllocationChartMode.BY_CLASS.name,
+    val customAllocationGroups: List<BackupCustomAllocationGroup> = emptyList()
 ) {
     companion object {
         fun fromUserPreferences(prefs: UserPreferences): BackupPreferences = BackupPreferences(
@@ -206,7 +234,11 @@ data class BackupPreferences(
             overviewGraphMode = prefs.overviewGraphMode.name,
             defaultChartTimeframe = prefs.defaultChartTimeframe.name,
             chartTimezoneMode = prefs.chartTimezoneMode.name,
-            ignoreFxChangesInGraph = prefs.ignoreFxChangesInGraph
+            ignoreFxChangesInGraph = prefs.ignoreFxChangesInGraph,
+            allocationChartMode = prefs.allocationChartMode.name,
+            customAllocationGroups = prefs.customAllocationGroups.map {
+                BackupCustomAllocationGroup.fromDomain(it)
+            }
         )
     }
 }

@@ -160,6 +160,34 @@ data class AllocationSlice(
     val percentage: Double
 )
 
+enum class AllocationChartMode(val label: String) {
+    BY_CLASS("By Class"),
+    CUSTOM_GROUPS("Custom Groups");
+
+    companion object {
+        fun fromName(name: String?): AllocationChartMode =
+            entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: BY_CLASS
+    }
+}
+
+@Immutable
+data class CustomAllocationGroup(
+    val id: String,
+    val name: String,
+    val colorIndex: Int = 0,
+    val holdingIds: List<Long> = emptyList()
+)
+
+@Immutable
+data class CustomAllocationSlice(
+    val groupId: String,
+    val name: String,
+    val colorIndex: Int,
+    val valueDisplay: Double,
+    val percentage: Double,
+    val holdingCount: Int
+)
+
 @Immutable
 data class FxRateDisplay(
     val currencyCode: String,
@@ -215,6 +243,11 @@ data class PortfolioDashboardData(
     val totalUnrealizedAssetGainPercent: Double? = null,
     val valuedHoldings: List<ValuedHolding>,
     val allocationSlices: List<AllocationSlice>,
+    val allocationChartMode: AllocationChartMode = AllocationChartMode.BY_CLASS,
+    val customAllocationGroups: List<CustomAllocationGroup> = emptyList(),
+    val customAllocationSlices: List<CustomAllocationSlice> = emptyList(),
+    val assignedCustomHoldingsTotalDisplay: Double = 0.0,
+    val unassignedHoldingsCount: Int = 0,
     val fxRatesList: List<FxRateDisplay>,
     val usdToDisplayRate: Double,
     val trendValuesDisplay: List<Double>,

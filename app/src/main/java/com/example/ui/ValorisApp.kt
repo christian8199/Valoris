@@ -376,7 +376,12 @@ fun ValorisApp(
                                         onHoldingClick = viewModel::openHoldingDetail,
                                         onViewAllHoldings = toHoldings,
                                         onViewMovement = toMovement,
-                                        onOpenSettings = openSettings
+                                        onOpenSettings = openSettings,
+                                        onSelectAllocationChartMode = viewModel::setAllocationChartMode,
+                                        onCreateCustomGroup = viewModel::createCustomAllocationGroup,
+                                        onUpdateCustomGroup = viewModel::updateCustomAllocationGroup,
+                                        onDeleteCustomGroup = viewModel::deleteCustomAllocationGroup,
+                                        onToggleHoldingInCustomGroup = viewModel::toggleHoldingInCustomGroup
                                     )
                                 }
 

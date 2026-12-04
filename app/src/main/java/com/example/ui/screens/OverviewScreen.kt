@@ -30,8 +30,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CurrencyExchange
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.Settings
@@ -40,6 +42,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -67,13 +70,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.domain.model.AllocationChartMode
 import com.example.domain.model.AssetPreset
+import com.example.domain.model.CustomAllocationSlice
 import com.example.domain.model.MovementGraphMode
 import com.example.domain.model.PortfolioDashboardData
 import com.example.domain.model.PortfolioMovementData
 import com.example.domain.model.SupportedCurrency
 import com.example.domain.model.ValuedHolding
 import com.example.ui.components.AllocationDonutChart
+import com.example.ui.components.CustomAllocationDonutChart
 import com.example.ui.components.ExtendedHoursBadge
 import com.example.ui.components.HoldingLedgerCard
 import com.example.ui.components.SyncStatusBadge
@@ -102,10 +108,16 @@ fun OverviewScreen(
     onViewAllHoldings: () -> Unit,
     onViewMovement: () -> Unit,
     onOpenSettings: () -> Unit,
+    onSelectAllocationChartMode: (AllocationChartMode) -> Unit = {},
+    onCreateCustomGroup: (String, Int) -> Unit = { _, _ -> },
+    onUpdateCustomGroup: (String, String, Int) -> Unit = { _, _, _ -> },
+    onDeleteCustomGroup: (String) -> Unit = {},
+    onToggleHoldingInCustomGroup: (String, Long) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val wealthColors = LocalWealthColors.current
     var showCurrencyMenu by remember { mutableStateOf(false) }
+    var showManageGroupsSheet by remember { mutableStateOf(false) }
     val topHoldings = remember(dashboard.valuedHoldings) {
         dashboard.valuedHoldings
             .sortedByDescending { it.totalValueDisplay }
@@ -601,32 +613,173 @@ fun OverviewScreen(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
                 Column(modifier = Modifier.padding(18.dp)) {
-                    Text(
-                        text = "Asset Allocation",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Asset Allocation",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        TextButton(
+                            onClick = { showManageGroupsSheet = true },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("manage_allocation_groups_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Tune,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text("Manage Groups")
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        val isByClass = dashboard.allocationChartMode == AllocationChartMode.BY_CLASS
+                        val isCustom = dashboard.allocationChartMode == AllocationChartMode.CUSTOM_GROUPS
+                        FilterChip(
+                            selected = isByClass,
+                            onClick = { onSelectAllocationChartMode(AllocationChartMode.BY_CLASS) },
+                            label = { Text("By Class") },
+                            leadingIcon = if (isByClass) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Filled.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            } else null,
+                            modifier = Modifier.testTag("allocation_mode_by_class")
+                        )
+                        FilterChip(
+                            selected = isCustom,
+                            onClick = { onSelectAllocationChartMode(AllocationChartMode.CUSTOM_GROUPS) },
+                            label = {
+                                val count = dashboard.customAllocationSlices.size
+                                Text(if (count > 0) "Custom Groups ($count)" else "Custom Groups")
+                            },
+                            leadingIcon = if (isCustom) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Filled.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            } else null,
+                            modifier = Modifier.testTag("allocation_mode_custom_groups")
+                        )
+                    }
+
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    AdaptiveAllocationRow(
-                        donut = {
-                            AllocationDonutChart(
-                                slices = dashboard.allocationSlices,
-                                totalLabel = if (dashboard.allocationSlices.size == 1) "Class" else "Classes",
-                                chartSize = 116.dp,
-                                strokeWidth = 14.dp
+                    if (dashboard.allocationChartMode == AllocationChartMode.BY_CLASS) {
+                        AdaptiveAllocationRow(
+                            donut = {
+                                AllocationDonutChart(
+                                    slices = dashboard.allocationSlices,
+                                    totalLabel = if (dashboard.allocationSlices.size == 1) "Class" else "Classes",
+                                    chartSize = 116.dp,
+                                    strokeWidth = 14.dp
+                                )
+                            },
+                            legend = {
+                                AllocationLegendColumn(
+                                    slices = dashboard.allocationSlices,
+                                    displayCurrencyCode = dashboard.displayCurrency.code,
+                                    isBalanceHidden = dashboard.isBalanceHidden,
+                                    wealthColors = wealthColors,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        )
+                    } else if (dashboard.customAllocationSlices.isEmpty()) {
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = if (dashboard.customAllocationGroups.isEmpty()) {
+                                        "No custom allocation groups yet"
+                                    } else {
+                                        "No holdings assigned to custom groups"
+                                    },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = if (dashboard.customAllocationGroups.isEmpty()) {
+                                        "Create groups and assign holdings to view a custom grouped pie chart. Unassigned assets stay hidden."
+                                    } else {
+                                        "Assign at least one holding in Manage Groups to draw your custom pie chart. Unassigned assets stay hidden."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Button(
+                                    onClick = { showManageGroupsSheet = true },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("empty_custom_groups_cta")
+                                ) {
+                                    Text(
+                                        if (dashboard.customAllocationGroups.isEmpty()) "Create Groups" else "Assign Holdings"
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        AdaptiveAllocationRow(
+                            donut = {
+                                CustomAllocationDonutChart(
+                                    slices = dashboard.customAllocationSlices,
+                                    totalLabel = if (dashboard.customAllocationSlices.size == 1) "Group" else "Groups",
+                                    chartSize = 116.dp,
+                                    strokeWidth = 14.dp
+                                )
+                            },
+                            legend = {
+                                CustomAllocationLegendColumn(
+                                    slices = dashboard.customAllocationSlices,
+                                    displayCurrencyCode = dashboard.displayCurrency.code,
+                                    isBalanceHidden = dashboard.isBalanceHidden,
+                                    wealthColors = wealthColors,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        )
+                        if (dashboard.unassignedHoldingsCount > 0) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            val hiddenWord = if (dashboard.unassignedHoldingsCount == 1) "holding" else "holdings"
+                            val groupedTotalText = CurrencyFormatter.formatCompact(
+                                amount = dashboard.assignedCustomHoldingsTotalDisplay,
+                                currencyCode = dashboard.displayCurrency.code,
+                                isHidden = dashboard.isBalanceHidden
                             )
-                        },
-                        legend = {
-                            AllocationLegendColumn(
-                                slices = dashboard.allocationSlices,
-                                displayCurrencyCode = dashboard.displayCurrency.code,
-                                isBalanceHidden = dashboard.isBalanceHidden,
-                                wealthColors = wealthColors,
-                                modifier = Modifier.fillMaxWidth()
+                            Text(
+                                text = "${dashboard.unassignedHoldingsCount} unassigned $hiddenWord hidden · Grouped total: $groupedTotalText",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                    )
+                    }
                 }
             }
 
@@ -804,8 +957,22 @@ fun OverviewScreen(
 
             Spacer(modifier = Modifier.height(72.dp))
         }
+        }
     }
-}
+
+    if (showManageGroupsSheet) {
+        ManageAllocationGroupsSheet(
+            groups = dashboard.customAllocationGroups,
+            valuedHoldings = dashboard.valuedHoldings,
+            displayCurrency = dashboard.displayCurrency,
+            isBalanceHidden = dashboard.isBalanceHidden,
+            onCreateGroup = onCreateCustomGroup,
+            onUpdateGroup = onUpdateCustomGroup,
+            onDeleteGroup = onDeleteCustomGroup,
+            onToggleHoldingInGroup = onToggleHoldingInCustomGroup,
+            onDismiss = { showManageGroupsSheet = false }
+        )
+    }
 }
 
 @Composable
@@ -937,6 +1104,79 @@ private fun AllocationLegendColumn(
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "${CurrencyFormatter.formatOneDecimal(slice.percentage)}%",
+                        style = NumericTextStyles.badge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+                Text(
+                    text = CurrencyFormatter.formatCompact(
+                        amount = slice.valueDisplay,
+                        currencyCode = displayCurrencyCode,
+                        isHidden = isBalanceHidden
+                    ),
+                    style = NumericTextStyles.subAmount,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.padding(start = 16.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CustomAllocationLegendColumn(
+    slices: List<CustomAllocationSlice>,
+    displayCurrencyCode: String,
+    isBalanceHidden: Boolean,
+    wealthColors: com.example.ui.theme.WealthExtendedColors,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        slices.forEach { slice ->
+            val dotColor = wealthColors.customGroupColor(slice.colorIndex)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(dotColor)
+                        )
+                        Text(
+                            text = slice.name,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Text(
+                            text = "(${slice.holdingCount})",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                     Spacer(modifier = Modifier.width(6.dp))

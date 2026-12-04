@@ -2337,6 +2337,285 @@ class PortfolioMathTest {
             assertEquals(pt.totalReturnDisplay, pt.assetPnlDisplay + pt.fxPnlDisplay, 0.01)
         }
     }
+
+    @Test
+    fun resolve_market_status_advances_stale_us_equity_sessions_and_preserves_holidays_and_foreign_exchanges() {
+        val nyTz = java.util.TimeZone.getTimeZone("America/New_York")
+        fun nyEpochSec(year: Int, monthZeroBased: Int, day: Int, hour: Int, minute: Int): Long {
+            val cal = java.util.Calendar.getInstance(nyTz)
+            cal.clear()
+            cal.set(year, monthZeroBased, day, hour, minute, 0)
+            return cal.timeInMillis / 1000L
+        }
+
+        val MarketOpen = com.example.domain.model.MarketStatus.OPEN
+        val MarketPre = com.example.domain.model.MarketStatus.PRE_MARKET
+        val MarketPost = com.example.domain.model.MarketStatus.POST_MARKET
+        val MarketClosed = com.example.domain.model.MarketStatus.CLOSED
+
+        // Wednesday Nov 18, 2026 regular 09:30-16:00 ET session
+        val wedRegStart = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 18, 9, 30)
+        val wedRegEnd = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 18, 16, 0)
+        val encodedWedPost = "POST|$wedRegStart|$wedRegEnd"
+        val fetchedWed1800 = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 18, 18, 0)
+
+        // Fresh quote within 180s keeps Yahoo's POST token
+        assertEquals(
+            MarketPost,
+            com.example.data.repository.PortfolioRepository.resolveMarketStatus(
+                encodedMarketState = encodedWedPost,
+                nowSec = fetchedWed1800 + 60L,
+                symbol = "AAPL",
+                assetClass = com.example.domain.model.AssetClass.STOCK,
+                fetchedAtSec = fetchedWed1800
+            )
+        )
+        // Same night at 21:00 ET -> CLOSED (Clock)
+        assertEquals(
+            MarketClosed,
+            com.example.data.repository.PortfolioRepository.resolveMarketStatus(
+                encodedMarketState = encodedWedPost,
+                nowSec = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 18, 21, 0),
+                symbol = "AAPL",
+                assetClass = com.example.domain.model.AssetClass.STOCK,
+                fetchedAtSec = fetchedWed1800
+            )
+        )
+        // Next morning Thursday 07:00 ET -> PRE_MARKET (Sun)
+        assertEquals(
+            MarketPre,
+            com.example.data.repository.PortfolioRepository.resolveMarketStatus(
+                encodedMarketState = encodedWedPost,
+                nowSec = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 19, 7, 0),
+                symbol = "AAPL",
+                assetClass = com.example.domain.model.AssetClass.STOCK,
+                fetchedAtSec = fetchedWed1800
+            )
+        )
+        // Next day Thursday 11:00 ET -> OPEN
+        assertEquals(
+            MarketOpen,
+            com.example.data.repository.PortfolioRepository.resolveMarketStatus(
+                encodedMarketState = encodedWedPost,
+                nowSec = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 19, 11, 0),
+                symbol = "AAPL",
+                assetClass = com.example.domain.model.AssetClass.STOCK,
+                fetchedAtSec = fetchedWed1800
+            )
+        )
+        // Weekend Saturday 12:00 ET -> CLOSED
+        assertEquals(
+            MarketClosed,
+            com.example.data.repository.PortfolioRepository.resolveMarketStatus(
+                encodedMarketState = encodedWedPost,
+                nowSec = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 21, 12, 0),
+                symbol = "AAPL",
+                assetClass = com.example.domain.model.AssetClass.STOCK,
+                fetchedAtSec = fetchedWed1800
+            )
+        )
+
+        // Early close Friday Nov 27, 2026 (09:30-13:00 ET): stale REGULAR quote at 13:30 ET becomes POST_MARKET
+        val friRegStart = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 27, 9, 30)
+        val friRegEnd = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 27, 13, 0)
+        assertEquals(
+            MarketPost,
+            com.example.data.repository.PortfolioRepository.resolveMarketStatus(
+                encodedMarketState = "REGULAR|$friRegStart|$friRegEnd",
+                nowSec = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 27, 13, 30),
+                symbol = "VOO",
+                assetClass = com.example.domain.model.AssetClass.ETF,
+                fetchedAtSec = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 27, 11, 0)
+            )
+        )
+
+        // Market holiday (Thanksgiving Thu Nov 26): CLOSED fetched at 10:00 ET stays CLOSED at 14:00 ET
+        val thuHolidayFetch = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 26, 10, 0)
+        assertEquals(
+            MarketClosed,
+            com.example.data.repository.PortfolioRepository.resolveMarketStatus(
+                encodedMarketState = "CLOSED|$wedRegStart|$wedRegEnd",
+                nowSec = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 26, 14, 0),
+                symbol = "AAPL",
+                assetClass = com.example.domain.model.AssetClass.STOCK,
+                fetchedAtSec = thuHolidayFetch
+            )
+        )
+
+        // Foreign exchange suffix (e.g. BBCA.JK) is never overridden by US Eastern session schedule
+        assertEquals(
+            MarketPost,
+            com.example.data.repository.PortfolioRepository.resolveMarketStatus(
+                encodedMarketState = "POST|$wedRegStart|$wedRegEnd",
+                nowSec = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 19, 11, 0),
+                symbol = "BBCA.JK",
+                assetClass = com.example.domain.model.AssetClass.STOCK,
+                fetchedAtSec = fetchedWed1800
+            )
+        )
+    }
+
+    @Test
+    fun multi_day_and_daily_timeframe_overlay_prevents_full_chart_shading() {
+        val nyTz = java.util.TimeZone.getTimeZone("America/New_York")
+        fun nyEpochSec(year: Int, monthZeroBased: Int, day: Int, hour: Int, minute: Int): Long {
+            val cal = java.util.Calendar.getInstance(nyTz)
+            cal.clear()
+            cal.set(year, monthZeroBased, day, hour, minute, 0)
+            return cal.timeInMillis / 1000L
+        }
+
+        // 5D chart when per-day regularWindows is absent: time-of-day fallback uses today's regStart/regEnd
+        val todayStart = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 20, 9, 30)
+        val todayEnd = nyEpochSec(2026, java.util.Calendar.NOVEMBER, 20, 16, 0)
+        val fiveDayPts = listOf(
+            com.example.domain.model.HistoricalPoint(nyEpochSec(2026, java.util.Calendar.NOVEMBER, 18, 11, 0), 100.0),
+            com.example.domain.model.HistoricalPoint(nyEpochSec(2026, java.util.Calendar.NOVEMBER, 19, 8, 0), 101.0),
+            com.example.domain.model.HistoricalPoint(nyEpochSec(2026, java.util.Calendar.NOVEMBER, 19, 12, 0), 102.0),
+            com.example.domain.model.HistoricalPoint(nyEpochSec(2026, java.util.Calendar.NOVEMBER, 20, 18, 0), 103.0)
+        )
+        val fiveDayHistory = com.example.data.repository.SymbolHistoryWithMeta(
+            points = fiveDayPts,
+            regularStartSec = todayStart,
+            regularEndSec = todayEnd,
+            regularWindows = emptyList(),
+            exchangeTimezoneName = "America/New_York"
+        )
+        val fiveDayOverlay = com.example.data.repository.PortfolioRepository.computeChartExtendedHoursOverlay(
+            history = fiveDayHistory,
+            points = fiveDayPts
+        )
+        assertEquals(listOf(false, true, false, true), fiveDayOverlay?.isOutsideRegularHours)
+
+        // 1M/3M/1Y daily charts clear session bounds so no outside-hours shading is emitted
+        val monthPts = listOf(
+            com.example.domain.model.HistoricalPoint(nyEpochSec(2026, java.util.Calendar.OCTOBER, 20, 9, 30), 95.0),
+            com.example.domain.model.HistoricalPoint(nyEpochSec(2026, java.util.Calendar.NOVEMBER, 10, 9, 30), 100.0),
+            com.example.domain.model.HistoricalPoint(nyEpochSec(2026, java.util.Calendar.NOVEMBER, 20, 9, 30), 105.0)
+        )
+        val monthHistory = com.example.data.repository.SymbolHistoryWithMeta(
+            points = monthPts,
+            regularStartSec = null,
+            regularEndSec = null,
+            regularWindows = emptyList(),
+            exchangeTimezoneName = "America/New_York"
+        )
+        assertEquals(
+            null,
+            com.example.data.repository.PortfolioRepository.computeChartExtendedHoursOverlay(
+                history = monthHistory,
+                points = monthPts
+            )
+        )
+    }
+
+    @Test
+    fun custom_allocation_grouping_hides_unassigned_normalizes_slices_and_roundtrips_backup() {
+        fun valued(id: Long, symbol: String, assetClass: com.example.domain.model.AssetClass, valueIdr: Double): com.example.domain.model.ValuedHolding {
+            val h = com.example.domain.model.Holding(
+                id = id,
+                symbol = symbol,
+                name = symbol,
+                assetClass = assetClass,
+                quantity = 1.0,
+                unitType = UnitType.SHARES,
+                nativeCurrency = "IDR"
+            )
+            return com.example.domain.model.ValuedHolding(
+                holding = h,
+                unitQuoteNative = valueIdr,
+                previousCloseNative = valueIdr,
+                totalValueNative = valueIdr,
+                fxRateToDisplay = 1.0,
+                totalValueDisplay = valueIdr,
+                totalValueUsd = valueIdr,
+                dayChangeDisplay = 0.0,
+                dayChangePercent = 0.0,
+                unrealizedGainDisplay = null,
+                unrealizedGainPercent = null,
+                portfolioWeightPercent = 0.0,
+                quoteStatus = com.example.domain.model.QuoteStatus.LIVE,
+                quoteUpdatedAt = null,
+                sparklinePoints = emptyList()
+            )
+        }
+
+        val holdings = listOf(
+            valued(1L, "VOO", com.example.domain.model.AssetClass.ETF, 6_000_000.0),
+            valued(2L, "AAPL", com.example.domain.model.AssetClass.STOCK, 2_000_000.0),
+            valued(3L, "PEGADAIAN-GOLD", com.example.domain.model.AssetClass.COMMODITY, 2_000_000.0),
+            valued(4L, "CASH-IDR", com.example.domain.model.AssetClass.CASH, 5_000_000.0) // unassigned -> hidden
+        )
+
+        val groups = listOf(
+            com.example.domain.model.CustomAllocationGroup(
+                id = "g1",
+                name = "Equities",
+                colorIndex = 0,
+                holdingIds = listOf(1L, 2L)
+            ),
+            com.example.domain.model.CustomAllocationGroup(
+                id = "g2",
+                name = "Defensive",
+                colorIndex = 2,
+                // holdingId 2L overlaps defensively -> should only count once in g1
+                holdingIds = listOf(2L, 3L)
+            ),
+            com.example.domain.model.CustomAllocationGroup(
+                id = "g3",
+                name = "Empty Bucket",
+                colorIndex = 4,
+                holdingIds = emptyList()
+            )
+        )
+
+        val summary = com.example.data.repository.PortfolioRepository.computeCustomAllocationSummary(
+            valuedHoldings = holdings,
+            groups = groups
+        )
+
+        // Equities = 6M + 2M = 8M; Defensive = 2M (AAPL deduplicated); Empty omitted; CASH-IDR (4L) hidden
+        assertEquals(2, summary.slices.size)
+        assertEquals(10_000_000.0, summary.assignedTotalDisplay, 0.01)
+        assertEquals(1, summary.unassignedHoldingsCount)
+
+        assertEquals("Equities", summary.slices[0].name)
+        assertEquals(8_000_000.0, summary.slices[0].valueDisplay, 0.01)
+        assertEquals(80.0, summary.slices[0].percentage, 0.001)
+        assertEquals(2, summary.slices[0].holdingCount)
+
+        assertEquals("Defensive", summary.slices[1].name)
+        assertEquals(2_000_000.0, summary.slices[1].valueDisplay, 0.01)
+        assertEquals(20.0, summary.slices[1].percentage, 0.001)
+        assertEquals(1, summary.slices[1].holdingCount)
+
+        // Preferences JSON round-trip sanitizes duplicates and preserves mode/colors
+        val encoded = com.example.data.local.UserPreferencesRepository.encodeCustomGroups(groups)
+        val decoded = com.example.data.local.UserPreferencesRepository.decodeCustomGroups(encoded)
+        assertEquals(3, decoded.size)
+        assertEquals(listOf(1L, 2L), decoded[0].holdingIds)
+        assertEquals(listOf(3L), decoded[1].holdingIds)
+
+        // Backup codec round-trip preserves allocationChartMode and customAllocationGroups
+        val backupPayload = com.example.data.backup.ValorisBackupPayload(
+            exportedAtMillis = 1_765_000_000_000L,
+            preferences = com.example.data.backup.BackupPreferences(
+                allocationChartMode = com.example.domain.model.AllocationChartMode.CUSTOM_GROUPS.name,
+                customAllocationGroups = listOf(
+                    com.example.data.backup.BackupCustomAllocationGroup.fromDomain(decoded[0]),
+                    com.example.data.backup.BackupCustomAllocationGroup.fromDomain(decoded[1])
+                )
+            )
+        )
+        val json = com.example.data.backup.PortfolioBackupCodec.encode(backupPayload)
+        val parsed = com.example.data.backup.PortfolioBackupCodec.decodeAndValidate(json).getOrThrow()
+        assertEquals(
+            com.example.domain.model.AllocationChartMode.CUSTOM_GROUPS.name,
+            parsed.preferences?.allocationChartMode
+        )
+        assertEquals(2, parsed.preferences?.customAllocationGroups?.size)
+        assertEquals("Equities", parsed.preferences?.customAllocationGroups?.first()?.name)
+    }
 }
 
 

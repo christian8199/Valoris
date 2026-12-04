@@ -8,16 +8,33 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.domain.model.AllocationChartMode
 import com.example.domain.model.ChartTimeframe
 import com.example.domain.model.ChartTimezoneMode
+import com.example.domain.model.CustomAllocationGroup
 import com.example.domain.model.MovementGraphMode
 import com.example.domain.model.RefreshInterval
 import com.example.domain.model.SupportedCurrency
 import com.example.domain.model.ThemeMode
 import com.example.util.AppLockSecurity
+import com.squareup.moshi.JsonClass
+import com.squareup.moshi.Moshi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+
+@JsonClass(generateAdapter = true)
+data class StoredCustomAllocationGroup(
+    val id: String,
+    val name: String,
+    val colorIndex: Int = 0,
+    val holdingIds: List<Long> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class StoredCustomAllocationGroupList(
+    val groups: List<StoredCustomAllocationGroup> = emptyList()
+)
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "valoris_prefs")
 
@@ -34,6 +51,8 @@ data class UserPreferences(
     val defaultChartTimeframe: ChartTimeframe = ChartTimeframe.MONTH,
     val chartTimezoneMode: ChartTimezoneMode = ChartTimezoneMode.DEVICE_TIME,
     val ignoreFxChangesInGraph: Boolean = false,
+    val allocationChartMode: AllocationChartMode = AllocationChartMode.BY_CLASS,
+    val customAllocationGroups: List<CustomAllocationGroup> = emptyList(),
     val appLockEnabled: Boolean = false,
     val biometricUnlockEnabled: Boolean = true,
     val appLockPinHash: String = "",
@@ -62,6 +81,8 @@ class UserPreferencesRepository(context: Context) {
         val DEFAULT_CHART_TIMEFRAME = stringPreferencesKey("default_chart_timeframe")
         val CHART_TIMEZONE_MODE = stringPreferencesKey("chart_timezone_mode")
         val IGNORE_FX_CHANGES_IN_GRAPH = booleanPreferencesKey("ignore_fx_changes_in_graph")
+        val ALLOCATION_CHART_MODE = stringPreferencesKey("allocation_chart_mode")
+        val CUSTOM_ALLOCATION_GROUPS_JSON = stringPreferencesKey("custom_allocation_groups_json")
         val APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
         val BIOMETRIC_UNLOCK_ENABLED = booleanPreferencesKey("biometric_unlock_enabled")
         val APP_LOCK_PIN_HASH = stringPreferencesKey("app_lock_pin_hash")
@@ -90,6 +111,8 @@ class UserPreferencesRepository(context: Context) {
             defaultChartTimeframe = ChartTimeframe.fromName(prefs[Keys.DEFAULT_CHART_TIMEFRAME]),
             chartTimezoneMode = ChartTimezoneMode.fromName(prefs[Keys.CHART_TIMEZONE_MODE]),
             ignoreFxChangesInGraph = prefs[Keys.IGNORE_FX_CHANGES_IN_GRAPH] ?: false,
+            allocationChartMode = AllocationChartMode.fromName(prefs[Keys.ALLOCATION_CHART_MODE]),
+            customAllocationGroups = decodeCustomGroups(prefs[Keys.CUSTOM_ALLOCATION_GROUPS_JSON]),
             appLockEnabled = lockRequested && pinHash.isNotBlank() && pinSalt.isNotBlank(),
             biometricUnlockEnabled = prefs[Keys.BIOMETRIC_UNLOCK_ENABLED] ?: true,
             appLockPinHash = pinHash,
@@ -184,6 +207,19 @@ class UserPreferencesRepository(context: Context) {
         }
     }
 
+    suspend fun setAllocationChartMode(mode: AllocationChartMode) {
+        appContext.dataStore.edit { prefs ->
+            prefs[Keys.ALLOCATION_CHART_MODE] = mode.name
+        }
+    }
+
+    suspend fun saveCustomAllocationGroups(groups: List<CustomAllocationGroup>) {
+        val sanitized = sanitizeCustomGroups(groups)
+        appContext.dataStore.edit { prefs ->
+            prefs[Keys.CUSTOM_ALLOCATION_GROUPS_JSON] = encodeCustomGroups(sanitized)
+        }
+    }
+
     suspend fun enableAppLock(pin: String, biometricEnabled: Boolean) {
         val salt = AppLockSecurity.generateSaltHex()
         val hash = AppLockSecurity.hashPin(pin, salt)
@@ -253,8 +289,11 @@ class UserPreferencesRepository(context: Context) {
         overviewGraphMode: MovementGraphMode = MovementGraphMode.ASSET_VALUE,
         defaultChartTimeframe: ChartTimeframe,
         chartTimezoneMode: ChartTimezoneMode = ChartTimezoneMode.DEVICE_TIME,
-        ignoreFxChangesInGraph: Boolean = false
+        ignoreFxChangesInGraph: Boolean = false,
+        allocationChartMode: AllocationChartMode = AllocationChartMode.BY_CLASS,
+        customAllocationGroups: List<CustomAllocationGroup> = emptyList()
     ) {
+        val sanitizedGroups = sanitizeCustomGroups(customAllocationGroups)
         appContext.dataStore.edit { prefs ->
             prefs[Keys.DISPLAY_CURRENCY] = displayCurrency.code
             prefs[Keys.HIDE_BALANCE] = isBalanceHidden
@@ -268,7 +307,68 @@ class UserPreferencesRepository(context: Context) {
             prefs[Keys.DEFAULT_CHART_TIMEFRAME] = defaultChartTimeframe.name
             prefs[Keys.CHART_TIMEZONE_MODE] = chartTimezoneMode.name
             prefs[Keys.IGNORE_FX_CHANGES_IN_GRAPH] = ignoreFxChangesInGraph
+            prefs[Keys.ALLOCATION_CHART_MODE] = allocationChartMode.name
+            prefs[Keys.CUSTOM_ALLOCATION_GROUPS_JSON] = encodeCustomGroups(sanitizedGroups)
             prefs[Keys.INITIAL_HISTORY_SEEDED] = true
+        }
+    }
+
+    companion object {
+        private val moshi: Moshi by lazy { Moshi.Builder().build() }
+        private val customGroupsAdapter by lazy {
+            moshi.adapter(StoredCustomAllocationGroupList::class.java)
+        }
+
+        internal fun encodeCustomGroups(groups: List<CustomAllocationGroup>): String {
+            val payload = StoredCustomAllocationGroupList(
+                groups = groups.map {
+                    StoredCustomAllocationGroup(
+                        id = it.id,
+                        name = it.name,
+                        colorIndex = it.colorIndex,
+                        holdingIds = it.holdingIds
+                    )
+                }
+            )
+            return customGroupsAdapter.toJson(payload)
+        }
+
+        internal fun decodeCustomGroups(rawJson: String?): List<CustomAllocationGroup> {
+            if (rawJson.isNullOrBlank()) return emptyList()
+            val decoded = runCatching { customGroupsAdapter.fromJson(rawJson) }.getOrNull()
+                ?: return emptyList()
+            return sanitizeCustomGroups(
+                decoded.groups.map {
+                    CustomAllocationGroup(
+                        id = it.id,
+                        name = it.name,
+                        colorIndex = it.colorIndex,
+                        holdingIds = it.holdingIds
+                    )
+                }
+            )
+        }
+
+        internal fun sanitizeCustomGroups(groups: List<CustomAllocationGroup>): List<CustomAllocationGroup> {
+            val seenGroupIds = HashSet<String>(groups.size)
+            val seenHoldingIds = HashSet<Long>()
+            return groups.mapNotNull { group ->
+                val cleanId = group.id.trim()
+                val cleanName = group.name.trim()
+                if (cleanId.isEmpty() || cleanName.isEmpty() || !seenGroupIds.add(cleanId)) {
+                    null
+                } else {
+                    val uniqueHoldings = group.holdingIds
+                        .distinct()
+                        .filter { it > 0L && seenHoldingIds.add(it) }
+                    CustomAllocationGroup(
+                        id = cleanId,
+                        name = cleanName,
+                        colorIndex = group.colorIndex,
+                        holdingIds = uniqueHoldings
+                    )
+                }
+            }
         }
     }
 }

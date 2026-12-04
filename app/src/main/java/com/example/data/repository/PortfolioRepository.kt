@@ -32,6 +32,7 @@ import com.example.data.remote.LogamMuliaItem
 import com.example.data.remote.MarketApiService
 import com.example.data.remote.NetworkModule
 import com.example.data.remote.YahooChartResponse
+import com.example.domain.model.AllocationChartMode
 import com.example.domain.model.AllocationSlice
 import com.example.domain.model.AssetClass
 import com.example.domain.model.AssetMovementSeries
@@ -39,6 +40,8 @@ import com.example.domain.model.AssetTransaction
 import com.example.domain.model.ChartExtendedHoursOverlay
 import com.example.domain.model.ChartTimeframe
 import com.example.domain.model.ChartTimezoneMode
+import com.example.domain.model.CustomAllocationGroup
+import com.example.domain.model.CustomAllocationSlice
 import com.example.domain.model.FxRateDisplay
 import com.example.domain.model.HistoricalPoint
 import com.example.domain.model.Holding
@@ -456,6 +459,11 @@ class PortfolioRepository(
             } else null
         }
 
+        val customSummary = computeCustomAllocationSummary(
+            valuedHoldings = valuedWithWeights,
+            groups = prefs.customAllocationGroups
+        )
+
         val fxEntityMap = fxEntities.associateBy { it.currencyCode.uppercase(Locale.US) }
         val fxList = SupportedCurrency.entries
             .filter { it != displayCurrency }
@@ -553,6 +561,11 @@ class PortfolioRepository(
             totalUnrealizedAssetGainPercent = totalAssetGainPct,
             valuedHoldings = valuedWithWeights,
             allocationSlices = slices,
+            allocationChartMode = prefs.allocationChartMode,
+            customAllocationGroups = prefs.customAllocationGroups,
+            customAllocationSlices = customSummary.slices,
+            assignedCustomHoldingsTotalDisplay = customSummary.assignedTotalDisplay,
+            unassignedHoldingsCount = customSummary.unassignedHoldingsCount,
             fxRatesList = fxList,
             usdToDisplayRate = usdToDisplay,
             trendValuesDisplay = trendDisplay,
@@ -1250,20 +1263,28 @@ class PortfolioRepository(
                 val pts = timestamps.zip(closes).mapNotNull { (ts, close) ->
                     close?.let { HistoricalPoint(timestampSec = ts, value = it * scale) }
                 }
+                val isIntradayExtendedTimeframe = usePrePost &&
+                    (timeframe == ChartTimeframe.ONE_DAY || timeframe == ChartTimeframe.FIVE_DAYS)
                 val regStart = meta?.currentTradingPeriod?.regular?.start
                 val regEnd = meta?.currentTradingPeriod?.regular?.end
-                val parsedWindows = meta?.tradingPeriods?.regularWindows
-                    .orEmpty()
-                    .mapNotNull { w ->
-                        val s = w.start
-                        val e = w.end
-                        if (s != null && e != null && e > s) TradingSessionWindow(s, e) else null
-                    }
-                    .sortedBy { it.startSec }
-                val effectiveWindows = if (parsedWindows.isNotEmpty()) {
+                val parsedWindows = if (isIntradayExtendedTimeframe) {
+                    meta?.tradingPeriods?.regularWindows
+                        .orEmpty()
+                        .mapNotNull { w ->
+                            val s = w.start
+                            val e = w.end
+                            if (s != null && e != null && e > s) TradingSessionWindow(s, e) else null
+                        }
+                        .sortedBy { it.startSec }
+                } else {
+                    emptyList()
+                }
+                val ptsSpanSec = if (pts.size >= 2) (pts.last().timestampSec - pts.first().timestampSec) else 0L
+                val effectiveWindows = if (
+                    parsedWindows.isNotEmpty() &&
+                    (parsedWindows.size > 1 || ptsSpanSec <= 86_400L)
+                ) {
                     parsedWindows
-                } else if (regStart != null && regEnd != null && regEnd > regStart) {
-                    listOf(TradingSessionWindow(regStart, regEnd))
                 } else {
                     emptyList()
                 }
@@ -1275,7 +1296,7 @@ class PortfolioRepository(
                 val isAfterRegularClose = rawState in setOf("POST", "POSTPOST") ||
                     (regEndForLast != null && regEndForLast > 0L && lastTs >= regEndForLast) ||
                     (rawState == "CLOSED" && meta?.regularMarketPrice != null && meta.regularMarketPrice > 0.0)
-                val baseline = if (usePrePost && pts.isNotEmpty()) {
+                val baseline = if (isIntradayExtendedTimeframe && pts.isNotEmpty()) {
                     when {
                         isAfterRegularClose -> {
                             meta?.regularMarketPrice?.takeIf { it > 0.0 }?.let { it * scale }
@@ -1294,8 +1315,8 @@ class PortfolioRepository(
 
                 return SymbolHistoryWithMeta(
                     points = pts,
-                    regularStartSec = matchingSession?.startSec ?: regStart,
-                    regularEndSec = matchingSession?.endSec ?: regEnd,
+                    regularStartSec = if (isIntradayExtendedTimeframe) (matchingSession?.startSec ?: regStart) else null,
+                    regularEndSec = if (isIntradayExtendedTimeframe) (matchingSession?.endSec ?: regEnd) else null,
                     regularWindows = effectiveWindows,
                     exchangeTimezoneName = meta?.exchangeTimezoneName,
                     regularCloseBaselineNative = baseline
@@ -2563,6 +2584,68 @@ class PortfolioRepository(
         prefsRepo.setIgnoreFxChangesInGraph(ignore)
     }
 
+    suspend fun setAllocationChartMode(mode: AllocationChartMode) {
+        prefsRepo.setAllocationChartMode(mode)
+    }
+
+    suspend fun createCustomAllocationGroup(name: String, colorIndex: Int, initialHoldingIds: List<Long> = emptyList()) {
+        val cleanName = name.trim()
+        if (cleanName.isEmpty()) return
+        val current = prefsRepo.getCurrentPreferences().customAllocationGroups
+        val newGroupId = java.util.UUID.randomUUID().toString()
+        val cleanInitial = initialHoldingIds.distinct().toSet()
+        val updatedExisting = if (cleanInitial.isEmpty()) {
+            current
+        } else {
+            current.map { group ->
+                group.copy(holdingIds = group.holdingIds.filterNot { it in cleanInitial })
+            }
+        }
+        val newGroup = CustomAllocationGroup(
+            id = newGroupId,
+            name = cleanName,
+            colorIndex = colorIndex,
+            holdingIds = initialHoldingIds.distinct()
+        )
+        prefsRepo.saveCustomAllocationGroups(updatedExisting + newGroup)
+    }
+
+    suspend fun updateCustomAllocationGroup(groupId: String, name: String, colorIndex: Int) {
+        val cleanName = name.trim()
+        if (cleanName.isEmpty()) return
+        val current = prefsRepo.getCurrentPreferences().customAllocationGroups
+        val updated = current.map { group ->
+            if (group.id == groupId) {
+                group.copy(name = cleanName, colorIndex = colorIndex)
+            } else {
+                group
+            }
+        }
+        prefsRepo.saveCustomAllocationGroups(updated)
+    }
+
+    suspend fun deleteCustomAllocationGroup(groupId: String) {
+        val current = prefsRepo.getCurrentPreferences().customAllocationGroups
+        val updated = current.filterNot { it.id == groupId }
+        prefsRepo.saveCustomAllocationGroups(updated)
+    }
+
+    suspend fun toggleHoldingInCustomGroup(groupId: String, holdingId: Long) {
+        if (holdingId <= 0L) return
+        val current = prefsRepo.getCurrentPreferences().customAllocationGroups
+        val targetGroup = current.firstOrNull { it.id == groupId } ?: return
+        val alreadyAssigned = holdingId in targetGroup.holdingIds
+        val updated = current.map { group ->
+            val withoutTarget = group.holdingIds.filterNot { it == holdingId }
+            if (group.id == groupId && !alreadyAssigned) {
+                group.copy(holdingIds = withoutTarget + holdingId)
+            } else {
+                group.copy(holdingIds = withoutTarget)
+            }
+        }
+        prefsRepo.saveCustomAllocationGroups(updated)
+    }
+
     suspend fun enableAppLock(pin: String, biometricEnabled: Boolean) {
         prefsRepo.enableAppLock(pin, biometricEnabled)
     }
@@ -2621,6 +2704,7 @@ class PortfolioRepository(
         var restoredHoldings = 0
         var restoredTransactions = 0
         var restoredSnapshots = 0
+        var restoredHoldingIdMap: Map<Long, Long> = emptyMap()
 
         runInTransaction {
             transactionDao.deleteAllTransactions()
@@ -2644,6 +2728,7 @@ class PortfolioRepository(
                 }
                 restoredHoldings++
             }
+            restoredHoldingIdMap = holdingIdMap
 
             if (payload.transactions.isNotEmpty()) {
                 val txEntities = payload.transactions.map { backupTx ->
@@ -2681,7 +2766,9 @@ class PortfolioRepository(
                 overviewGraphMode = MovementGraphMode.fromName(prefs.overviewGraphMode),
                 defaultChartTimeframe = ChartTimeframe.fromName(prefs.defaultChartTimeframe),
                 chartTimezoneMode = ChartTimezoneMode.fromName(prefs.chartTimezoneMode),
-                ignoreFxChangesInGraph = prefs.ignoreFxChangesInGraph
+                ignoreFxChangesInGraph = prefs.ignoreFxChangesInGraph,
+                allocationChartMode = AllocationChartMode.fromName(prefs.allocationChartMode),
+                customAllocationGroups = prefs.customAllocationGroups.map { it.toDomain(restoredHoldingIdMap) }
             )
         } else {
             prefsRepo.markInitialHistorySeeded()
@@ -4100,6 +4187,36 @@ class PortfolioRepository(
             }
         }
 
+        private fun isUsRegularSessionWindow(regStartSec: Long?, regEndSec: Long?): Boolean {
+            if (regStartSec == null || regEndSec == null) return false
+            val duration = regEndSec - regStartSec
+            if (duration !in 7_200L..25_200L) return false
+            val cal = Calendar.getInstance(NEW_YORK_TZ).apply {
+                timeInMillis = regStartSec * 1000L
+            }
+            val startTod = cal.get(Calendar.HOUR_OF_DAY) * 3600 +
+                cal.get(Calendar.MINUTE) * 60 +
+                cal.get(Calendar.SECOND)
+            // Standard NYSE/NASDAQ regular open is 09:30 America/New_York (34,200s)
+            return kotlin.math.abs(startTod - 34_200) <= 300
+        }
+
+        private fun nyDayKey(epochSec: Long): Int {
+            val cal = Calendar.getInstance(NEW_YORK_TZ).apply {
+                timeInMillis = epochSec * 1000L
+            }
+            return cal.get(Calendar.YEAR) * 1000 + cal.get(Calendar.DAY_OF_YEAR)
+        }
+
+        private fun nySecondsOfDay(epochSec: Long): Int {
+            val cal = Calendar.getInstance(NEW_YORK_TZ).apply {
+                timeInMillis = epochSec * 1000L
+            }
+            return cal.get(Calendar.HOUR_OF_DAY) * 3600 +
+                cal.get(Calendar.MINUTE) * 60 +
+                cal.get(Calendar.SECOND)
+        }
+
         internal fun resolveMarketStatus(
             encodedMarketState: String?,
             nowSec: Long = System.currentTimeMillis() / 1000L,
@@ -4139,14 +4256,52 @@ class PortfolioRepository(
 
             if (encodedMarketState.isNullOrBlank()) return null
 
+            val regStart = parts.getOrNull(1)?.toLongOrNull()
+            val regEnd = parts.getOrNull(2)?.toLongOrNull()
+            val isStaleCachedUsEquity = fetchedAtSec != null &&
+                (nowSec - fetchedAtSec) > 180L &&
+                assetClass != AssetClass.CASH &&
+                !cleanSymbol.contains('.') &&
+                isUsRegularSessionWindow(regStart, regEnd)
+
+            if (isStaleCachedUsEquity && regStart != null && regEnd != null) {
+                val nowCal = Calendar.getInstance(NEW_YORK_TZ).apply {
+                    timeInMillis = nowSec * 1000L
+                }
+                val nowDay = nowCal.get(Calendar.DAY_OF_WEEK)
+                if (nowDay == Calendar.SATURDAY || nowDay == Calendar.SUNDAY) {
+                    return MarketStatus.CLOSED
+                }
+                val nowTod = nySecondsOfDay(nowSec)
+                val sameDayHolidayClosure = stateToken == "CLOSED" &&
+                    nyDayKey(fetchedAtSec!!) == nyDayKey(nowSec) &&
+                    nySecondsOfDay(fetchedAtSec) in 14_400 until 72_000
+                if (sameDayHolidayClosure) {
+                    return MarketStatus.CLOSED
+                }
+                if (nyDayKey(nowSec) == nyDayKey(regStart)) {
+                    return when {
+                        nowSec < regStart -> if (nowTod >= 14_400) MarketStatus.PRE_MARKET else MarketStatus.CLOSED
+                        nowSec <= regEnd -> MarketStatus.OPEN
+                        nowTod < 72_000 -> MarketStatus.POST_MARKET
+                        else -> MarketStatus.CLOSED
+                    }
+                }
+                return when {
+                    nowTod < 14_400 -> MarketStatus.CLOSED
+                    nowTod < 34_200 -> MarketStatus.PRE_MARKET
+                    nowTod < 57_600 -> MarketStatus.OPEN
+                    nowTod < 72_000 -> MarketStatus.POST_MARKET
+                    else -> MarketStatus.CLOSED
+                }
+            }
+
             return when (stateToken) {
                 "REGULAR", "OPEN" -> MarketStatus.OPEN
                 "PRE", "PREPRE" -> MarketStatus.PRE_MARKET
                 "POST", "POSTPOST" -> MarketStatus.POST_MARKET
                 "CLOSED" -> MarketStatus.CLOSED
                 else -> {
-                    val regStart = parts.getOrNull(1)?.toLongOrNull()
-                    val regEnd = parts.getOrNull(2)?.toLongOrNull()
                     if (regStart != null && regEnd != null && regEnd > regStart) {
                         if (nowSec in regStart..regEnd) MarketStatus.OPEN else MarketStatus.CLOSED
                     } else null
@@ -5109,6 +5264,57 @@ class PortfolioRepository(
                 quantity = qty,
                 averageCostPerUnit = avgCost,
                 buyDateMillis = buyDateMillis
+            )
+        }
+
+        internal data class CustomAllocationSummary(
+            val slices: List<CustomAllocationSlice>,
+            val assignedTotalDisplay: Double,
+            val unassignedHoldingsCount: Int
+        )
+
+        internal fun computeCustomAllocationSummary(
+            valuedHoldings: List<ValuedHolding>,
+            groups: List<CustomAllocationGroup>
+        ): CustomAllocationSummary {
+            val valuedById = valuedHoldings.associateBy { it.holding.id }
+            val assignedIds = HashSet<Long>()
+            val pendingTotals = mutableListOf<Triple<CustomAllocationGroup, Double, Int>>()
+
+            for (group in groups) {
+                val memberIds = group.holdingIds
+                    .distinct()
+                    .filter { id -> id in valuedById && assignedIds.add(id) }
+                val activeMembers = memberIds.filter { id ->
+                    (valuedById[id]?.totalValueDisplay ?: 0.0) > 0.0
+                }
+                val sum = activeMembers.sumOf { id ->
+                    valuedById[id]?.totalValueDisplay ?: 0.0
+                }
+                if (sum > 0.0) {
+                    pendingTotals.add(Triple(group, sum, activeMembers.size))
+                }
+            }
+
+            val assignedTotal = pendingTotals.sumOf { it.second }
+            val slices = pendingTotals.map { (group, sum, count) ->
+                CustomAllocationSlice(
+                    groupId = group.id,
+                    name = group.name,
+                    colorIndex = group.colorIndex,
+                    valueDisplay = sum,
+                    percentage = if (assignedTotal > 0.0) (sum / assignedTotal) * 100.0 else 0.0,
+                    holdingCount = count
+                )
+            }
+            val unassignedCount = valuedHoldings.count { item ->
+                item.holding.id !in assignedIds && item.totalValueDisplay > 0.0
+            }
+
+            return CustomAllocationSummary(
+                slices = slices,
+                assignedTotalDisplay = assignedTotal,
+                unassignedHoldingsCount = unassignedCount
             )
         }
     }

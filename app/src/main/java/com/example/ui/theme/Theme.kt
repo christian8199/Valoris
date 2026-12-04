@@ -30,8 +30,17 @@ data class WealthExtendedColors(
     val onHeroCardMuted: Color,
     val heroBadgeGain: Color,
     val heroBadgeLoss: Color,
-    val heroBadgeSurface: Color
-)
+    val heroBadgeSurface: Color,
+    val customGroupColors: List<Color>
+) {
+    fun customGroupColor(colorIndex: Int): Color =
+        customGroupColors[colorIndex.floorMod(customGroupColors.size)]
+}
+
+private fun Int.floorMod(mod: Int): Int {
+    val r = this % mod
+    return if (r < 0) r + mod else r
+}
 
 private val LightExtendedColors = WealthExtendedColors(
     gain = LightGain,
@@ -49,7 +58,8 @@ private val LightExtendedColors = WealthExtendedColors(
     onHeroCardMuted = Color(0xFFB7C4BD),
     heroBadgeGain = Color(0xFF3CCB88),
     heroBadgeLoss = Color(0xFFF06E6E),
-    heroBadgeSurface = Color.White.copy(alpha = 0.10f)
+    heroBadgeSurface = Color.White.copy(alpha = 0.10f),
+    customGroupColors = LightCustomGroupColors
 )
 
 private val DarkExtendedColors = WealthExtendedColors(
@@ -68,7 +78,8 @@ private val DarkExtendedColors = WealthExtendedColors(
     onHeroCardMuted = Color(0xFF9FB0A8),
     heroBadgeGain = Color(0xFF3CCB88),
     heroBadgeLoss = Color(0xFFF06E6E),
-    heroBadgeSurface = Color.White.copy(alpha = 0.10f)
+    heroBadgeSurface = Color.White.copy(alpha = 0.10f),
+    customGroupColors = DarkCustomGroupColors
 )
 
 val LocalWealthColors = staticCompositionLocalOf { LightExtendedColors }

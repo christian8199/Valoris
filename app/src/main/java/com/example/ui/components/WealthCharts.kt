@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -36,11 +37,18 @@ import com.example.domain.model.AllocationSlice
 import com.example.domain.model.AssetClass
 import com.example.domain.model.AssetMovementSeries
 import com.example.domain.model.ChartExtendedHoursOverlay
+import com.example.domain.model.CustomAllocationSlice
 import com.example.domain.model.HistoricalPoint
 import com.example.ui.theme.LocalWealthColors
 import com.example.ui.theme.NumericTextStyles
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
+@Immutable
+data class DonutArcSlice(
+    val color: Color,
+    val percentage: Double
+)
 
 @Composable
 fun AllocationDonutChart(
@@ -51,13 +59,64 @@ fun AllocationDonutChart(
     strokeWidth: Dp = 18.dp
 ) {
     val wealthColors = LocalWealthColors.current
+    val arcSlices = remember(slices, wealthColors) {
+        slices.map { slice ->
+            DonutArcSlice(
+                color = colorForAssetClass(slice.assetClass, wealthColors),
+                percentage = slice.percentage
+            )
+        }
+    }
+    GenericAllocationDonutChart(
+        slices = arcSlices,
+        totalLabel = totalLabel,
+        modifier = modifier,
+        chartSize = chartSize,
+        strokeWidth = strokeWidth
+    )
+}
+
+@Composable
+fun CustomAllocationDonutChart(
+    slices: List<CustomAllocationSlice>,
+    totalLabel: String,
+    modifier: Modifier = Modifier,
+    chartSize: Dp = 148.dp,
+    strokeWidth: Dp = 18.dp
+) {
+    val wealthColors = LocalWealthColors.current
+    val arcSlices = remember(slices, wealthColors) {
+        slices.map { slice ->
+            DonutArcSlice(
+                color = wealthColors.customGroupColor(slice.colorIndex),
+                percentage = slice.percentage
+            )
+        }
+    }
+    GenericAllocationDonutChart(
+        slices = arcSlices,
+        totalLabel = totalLabel,
+        modifier = modifier,
+        chartSize = chartSize,
+        strokeWidth = strokeWidth
+    )
+}
+
+@Composable
+fun GenericAllocationDonutChart(
+    slices: List<DonutArcSlice>,
+    totalLabel: String,
+    modifier: Modifier = Modifier,
+    chartSize: Dp = 148.dp,
+    strokeWidth: Dp = 18.dp
+) {
     val trackColor = MaterialTheme.colorScheme.surfaceVariant
     val sweepScale by animateFloatAsState(
         targetValue = if (slices.isEmpty()) 0f else 1f,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "donut_sweep"
     )
-    val sliceSpecs = remember(slices, wealthColors) {
+    val sliceSpecs = remember(slices) {
         val gapDegrees = if (slices.size > 1) 3.5f else 0f
         var startAngle = -90f
         slices.map { slice ->
@@ -65,7 +124,7 @@ fun AllocationDonutChart(
             val arcStart = startAngle + gapDegrees / 2f
             val baseSweep = fullSweep - gapDegrees
             startAngle += fullSweep
-            Triple(colorForAssetClass(slice.assetClass, wealthColors), arcStart, baseSweep)
+            Triple(slice.color, arcStart, baseSweep)
         }
     }
 
