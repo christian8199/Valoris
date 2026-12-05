@@ -80,6 +80,7 @@ fun MovementScreen(
     onToggleIgnoreFxChangesInGraph: () -> Unit = {},
     onRefreshMovement: () -> Unit,
     onAddHoldingClick: () -> Unit,
+    onChartGestureActiveChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
     isRefreshing: Boolean = false
 ) {
@@ -471,6 +472,7 @@ fun MovementScreen(
                             extendedHoursOverlay = movement.extendedHoursOverlay?.copy(isOutsideRegularHours = emptyList()),
                             rangeSelection = totalRange,
                             onRangeSelectionChange = { totalRange = it },
+                            onGestureActiveChange = onChartGestureActiveChange,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(165.dp)
@@ -719,6 +721,7 @@ fun MovementScreen(
                             ),
                             rangeSelection = totalRange,
                             onRangeSelectionChange = { totalRange = it },
+                            onGestureActiveChange = onChartGestureActiveChange,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(165.dp)
@@ -913,6 +916,7 @@ fun MovementScreen(
                             onScrubIndexChange = { multiScrubIndex = it },
                             rangeSelection = multiRange,
                             onRangeSelectionChange = { multiRange = it },
+                            onGestureActiveChange = onChartGestureActiveChange,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(190.dp)

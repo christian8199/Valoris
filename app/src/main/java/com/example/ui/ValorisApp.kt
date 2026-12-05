@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.app.Activity
+import android.os.SystemClock
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -220,14 +221,25 @@ fun ValorisApp(
             )
         }
 
+        var isChartGestureActive by remember { mutableStateOf(false) }
+        var lastChartGestureEndedAtMs by remember { mutableStateOf(0L) }
+        LaunchedEffect(currentDestination?.route) {
+            isChartGestureActive = false
+        }
+
         val navigateTo: (ValorisDestination) -> Unit = remember(navController) {
             { dest ->
-                navController.navigate(dest.route) {
-                    popUpTo(navController.graph.findStartDestination().id) {
-                        saveState = true
+                val nowUptime = SystemClock.uptimeMillis()
+                val recentlyEnded = lastChartGestureEndedAtMs > 0L &&
+                    (nowUptime - lastChartGestureEndedAtMs) in 0L until 180L
+                if (!isChartGestureActive && !recentlyEnded) {
+                    navController.navigate(dest.route) {
+                        popUpTo(navController.graph.findStartDestination().id) {
+                            saveState = true
+                        }
+                        launchSingleTop = true
+                        restoreState = true
                     }
-                    launchSingleTop = true
-                    restoreState = true
                 }
             }
         }
@@ -415,6 +427,12 @@ fun ValorisApp(
                                         onToggleIgnoreFxChangesInGraph = viewModel::toggleIgnoreFxChangesInGraph,
                                         onRefreshMovement = viewModel::refreshMovement,
                                         onAddHoldingClick = openAddHolding,
+                                        onChartGestureActiveChange = { active ->
+                                            if (!active && isChartGestureActive) {
+                                                lastChartGestureEndedAtMs = SystemClock.uptimeMillis()
+                                            }
+                                            isChartGestureActive = active
+                                        },
                                         isRefreshing = isRefreshing
                                     )
                                 }

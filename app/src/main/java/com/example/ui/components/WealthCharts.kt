@@ -9,9 +9,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -350,7 +352,8 @@ fun InteractiveTotalMovementChart(
     showZeroBaseline: Boolean = false,
     extendedHoursOverlay: ChartExtendedHoursOverlay? = null,
     rangeSelection: IntRange? = null,
-    onRangeSelectionChange: ((IntRange?) -> Unit)? = null
+    onRangeSelectionChange: ((IntRange?) -> Unit)? = null,
+    onGestureActiveChange: ((Boolean) -> Unit)? = null
 ) {
     val wealthColors = LocalWealthColors.current
     val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
@@ -364,11 +367,14 @@ fun InteractiveTotalMovementChart(
     }
 
     Box(
-        modifier = modifier.chartScrubGestures(
-            pointCount = points.size,
-            onScrubIndexChange = onScrubIndexChange,
-            onRangeSelectionChange = onRangeSelectionChange
-        )
+        modifier = modifier
+            .systemGestureExclusion()
+            .chartScrubGestures(
+                pointCount = points.size,
+                onScrubIndexChange = onScrubIndexChange,
+                onRangeSelectionChange = onRangeSelectionChange,
+                onGestureActiveChange = onGestureActiveChange
+            )
     ) {
         // Cached curve layer (re-calculated only when points/color/overlay/size change)
         Box(
@@ -638,7 +644,8 @@ fun MultiAssetComparisonChart(
     onScrubIndexChange: (Int?) -> Unit,
     modifier: Modifier = Modifier,
     rangeSelection: IntRange? = null,
-    onRangeSelectionChange: ((IntRange?) -> Unit)? = null
+    onRangeSelectionChange: ((IntRange?) -> Unit)? = null,
+    onGestureActiveChange: ((Boolean) -> Unit)? = null
 ) {
     val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
     val zeroLineColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
@@ -662,11 +669,14 @@ fun MultiAssetComparisonChart(
     }
 
     Box(
-        modifier = modifier.chartScrubGestures(
-            pointCount = pointCount,
-            onScrubIndexChange = onScrubIndexChange,
-            onRangeSelectionChange = onRangeSelectionChange
-        )
+        modifier = modifier
+            .systemGestureExclusion()
+            .chartScrubGestures(
+                pointCount = pointCount,
+                onScrubIndexChange = onScrubIndexChange,
+                onRangeSelectionChange = onRangeSelectionChange,
+                onGestureActiveChange = onGestureActiveChange
+            )
     ) {
         // Cached multi-series paths layer
         Box(
@@ -841,16 +851,25 @@ fun MultiAssetComparisonChart(
 private fun Modifier.chartScrubGestures(
     pointCount: Int,
     onScrubIndexChange: (Int?) -> Unit,
-    onRangeSelectionChange: ((IntRange?) -> Unit)? = null
+    onRangeSelectionChange: ((IntRange?) -> Unit)? = null,
+    onGestureActiveChange: ((Boolean) -> Unit)? = null
 ): Modifier {
     val currentScrubCallback by rememberUpdatedState(onScrubIndexChange)
     val currentRangeCallback by rememberUpdatedState(onRangeSelectionChange)
+    val currentGestureActiveCallback by rememberUpdatedState(onGestureActiveChange)
+
+    DisposableEffect(Unit) {
+        onDispose {
+            currentGestureActiveCallback?.invoke(false)
+        }
+    }
 
     return pointerInput(pointCount, onRangeSelectionChange != null) {
         if (pointCount < 2) return@pointerInput
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             currentRangeCallback?.invoke(null)
+            currentGestureActiveCallback?.invoke(true)
             val touchSlop = viewConfiguration.touchSlop
             var dragLocked = false
             var rangeLocked = false
@@ -938,6 +957,7 @@ private fun Modifier.chartScrubGestures(
                 if (lastScrub != null) {
                     currentScrubCallback(null)
                 }
+                currentGestureActiveCallback?.invoke(false)
             }
         }
     }
