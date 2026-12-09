@@ -320,7 +320,15 @@ data class PortfolioHistorySummary(
     val totalRealizedPnlDisplay: Double = 0.0,
     val buyCount: Int = 0,
     val sellCount: Int = 0,
-    val movedCount: Int = 0
+    val movedCount: Int = 0,
+    val totalRealizedAssetPnlDisplay: Double = 0.0,
+    val totalRealizedFxPnlDisplay: Double = 0.0,
+    val totalRealizedCostBasisDisplay: Double = 0.0,
+    val externalInvestedCapitalDisplay: Double = 0.0,
+    val settledCashOpenCostDisplay: Double = 0.0,
+    val settledCashOpenCostByCurrency: Map<String, Double> = emptyMap(),
+    val buyTrackedKeys: Set<String> = emptySet(),
+    val hasForeignRealized: Boolean = false
 )
 
 @Immutable

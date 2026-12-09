@@ -3167,8 +3167,285 @@ class PortfolioMathTest {
             )
         )
     }
+
+    @Test
+    fun overview_hero_combines_realized_and_unrealized_while_holdings_stay_unrealized_only() {
+        val daySec = 86_400L
+        val b0 = 20_000L * daySec
+        val b2 = b0 + 2 * daySec
+        val nowMs = b2 * 1000L
+
+        val vooHolding = com.example.data.local.HoldingEntity(
+            id = 10L,
+            symbol = "VOO",
+            name = "Vanguard S&P 500 ETF",
+            assetClass = com.example.domain.model.AssetClass.ETF.name,
+            quantity = 5.0,
+            unitType = UnitType.SHARES.name,
+            averageCostPerUnit = 100.0,
+            nativeCurrency = "USD",
+            manualPriceOverride = null,
+            accountLabel = "Broker",
+            buyDateMillis = b0 * 1000L,
+            updatedAt = nowMs
+        )
+        val vooQuote = com.example.data.local.CachedQuoteEntity(
+            symbol = "VOO",
+            priceNative = 120.0,
+            previousCloseNative = 115.0,
+            currency = "USD",
+            dayChangePercent = 4.35,
+            marketState = "REGULAR",
+            displayName = "Vanguard S&P 500 ETF",
+            sparklineCsv = "",
+            fetchedAt = nowMs
+        )
+        val fxEntities = listOf(
+            com.example.data.local.FxRateEntity("IDR", 16_000.0, "Frankfurter", nowMs),
+            com.example.data.local.FxRateEntity("USD", 1.0, "Frankfurter", nowMs)
+        )
+        val historicalFx = mapOf(
+            "IDR" to listOf(
+                com.example.domain.model.HistoricalPoint(b0, 15_000.0),
+                com.example.domain.model.HistoricalPoint(b2, 16_000.0)
+            )
+        )
+        val txs = listOf(
+            com.example.data.local.TransactionEntity(
+                id = 1L,
+                holdingId = 10L,
+                symbol = "VOO",
+                assetName = "Vanguard S&P 500 ETF",
+                assetClass = com.example.domain.model.AssetClass.ETF.name,
+                type = com.example.domain.model.TransactionType.BUY.name,
+                quantity = 10.0,
+                unitType = UnitType.SHARES.name,
+                unitPriceNative = 100.0,
+                totalAmountNative = 1_000.0,
+                nativeCurrency = "USD",
+                timestampMillis = b0 * 1000L
+            ),
+            com.example.data.local.TransactionEntity(
+                id = 2L,
+                holdingId = 10L,
+                symbol = "VOO",
+                assetName = "Vanguard S&P 500 ETF",
+                assetClass = com.example.domain.model.AssetClass.ETF.name,
+                type = com.example.domain.model.TransactionType.SELL.name,
+                quantity = 5.0,
+                unitType = UnitType.SHARES.name,
+                unitPriceNative = 120.0,
+                totalAmountNative = 600.0,
+                nativeCurrency = "USD",
+                realizedPnlNative = 100.0,
+                depositedToCash = false,
+                timestampMillis = b2 * 1000L
+            )
+        )
+
+        val dashMwr = com.example.data.repository.PortfolioRepository.buildDashboardData(
+            holdingEntities = listOf(vooHolding),
+            quoteEntities = listOf(vooQuote),
+            fxEntities = fxEntities,
+            transactionEntities = txs,
+            prefs = com.example.data.local.UserPreferences(
+                displayCurrency = com.example.domain.model.SupportedCurrency.IDR,
+                useMoneyWeightedReturn = true
+            ),
+            nowMillis = nowMs,
+            historicalFxRatesPerUsdOverride = historicalFx
+        )
+        val dashCost = com.example.data.repository.PortfolioRepository.buildDashboardData(
+            holdingEntities = listOf(vooHolding),
+            quoteEntities = listOf(vooQuote),
+            fxEntities = fxEntities,
+            transactionEntities = txs,
+            prefs = com.example.data.local.UserPreferences(
+                displayCurrency = com.example.domain.model.SupportedCurrency.IDR,
+                useMoneyWeightedReturn = false
+            ),
+            nowMillis = nowMs,
+            historicalFxRatesPerUsdOverride = historicalFx
+        )
+
+        // Hero card reflects Total P&L = Unrealized (Rp2.1M) + Realized (Rp2.1M) = Rp4.2M
+        for (dash in listOf(dashMwr, dashCost)) {
+            assertEquals(4_200_000.0, dash.totalUnrealizedGainDisplay!!, 0.01)
+            assertEquals(3_200_000.0, dash.totalUnrealizedAssetGainDisplay!!, 0.01)
+            assertEquals(1_000_000.0, dash.totalUnrealizedFxGainDisplay!!, 0.01)
+            assertEquals(28.0, dash.totalUnrealizedGainPercent!!, 0.01)
+            assertEquals(21.333, dash.totalUnrealizedAssetGainPercent!!, 0.01)
+            assertEquals(6.667, dash.totalUnrealizedFxGainPercent!!, 0.01)
+
+            // Individual holding card stays unrealized-only for the remaining 5 shares
+            val card = dash.valuedHoldings.single()
+            assertEquals(2_100_000.0, card.unrealizedGainDisplay!!, 0.01)
+            assertEquals(1_600_000.0, card.unrealizedAssetGainDisplay!!, 0.01)
+            assertEquals(500_000.0, card.unrealizedFxGainDisplay!!, 0.01)
+        }
+    }
+
+    @Test
+    fun overview_hero_preserves_realized_pnl_after_full_exit_and_settled_cash_proceeds() {
+        val daySec = 86_400L
+        val b0 = 20_000L * daySec
+        val b1 = b0 + daySec
+        val b2 = b0 + 2 * daySec
+        val nowMs = b2 * 1000L
+
+        // Case 1: Full exit in USD (no holdings left) still shows lifetime realized P&L +400 (+40%)
+        val usdExitTxs = listOf(
+            com.example.data.local.TransactionEntity(
+                id = 1L,
+                holdingId = 1L,
+                symbol = "AAPL",
+                assetName = "Apple Inc.",
+                assetClass = com.example.domain.model.AssetClass.STOCK.name,
+                type = com.example.domain.model.TransactionType.BUY.name,
+                quantity = 10.0,
+                unitType = UnitType.SHARES.name,
+                unitPriceNative = 100.0,
+                totalAmountNative = 1_000.0,
+                nativeCurrency = "USD",
+                timestampMillis = b0 * 1000L
+            ),
+            com.example.data.local.TransactionEntity(
+                id = 2L,
+                holdingId = 1L,
+                symbol = "AAPL",
+                assetName = "Apple Inc.",
+                assetClass = com.example.domain.model.AssetClass.STOCK.name,
+                type = com.example.domain.model.TransactionType.SELL.name,
+                quantity = 10.0,
+                unitType = UnitType.SHARES.name,
+                unitPriceNative = 140.0,
+                totalAmountNative = 1_400.0,
+                nativeCurrency = "USD",
+                realizedPnlNative = 400.0,
+                depositedToCash = false,
+                timestampMillis = b1 * 1000L
+            )
+        )
+        for (useMwr in listOf(true, false)) {
+            val usdDash = com.example.data.repository.PortfolioRepository.buildDashboardData(
+                holdingEntities = emptyList(),
+                quoteEntities = emptyList(),
+                fxEntities = listOf(com.example.data.local.FxRateEntity("USD", 1.0, "Frankfurter", nowMs)),
+                transactionEntities = usdExitTxs,
+                prefs = com.example.data.local.UserPreferences(
+                    displayCurrency = com.example.domain.model.SupportedCurrency.USD,
+                    useMoneyWeightedReturn = useMwr
+                ),
+                nowMillis = nowMs
+            )
+            assertEquals(400.0, usdDash.totalUnrealizedGainDisplay!!, 0.01)
+            assertEquals(40.0, usdDash.totalUnrealizedGainPercent!!, 0.01)
+            assertEquals(null, usdDash.totalUnrealizedAssetGainDisplay)
+            assertEquals(null, usdDash.totalUnrealizedFxGainDisplay)
+        }
+
+        // Case 2: Foreign stock sold in full into CASH-USD (depositedToCash = true) with subsequent FX move
+        val cashUsdHolding = com.example.data.local.HoldingEntity(
+            id = 2L,
+            symbol = "CASH-USD",
+            name = "US Dollar Cash",
+            assetClass = com.example.domain.model.AssetClass.CASH.name,
+            quantity = 1_500.0,
+            unitType = UnitType.CURRENCY_UNIT.name,
+            averageCostPerUnit = 1.0,
+            nativeCurrency = "USD",
+            manualPriceOverride = null,
+            accountLabel = "Broker",
+            buyDateMillis = b1 * 1000L,
+            updatedAt = nowMs
+        )
+        val foreignExitTxs = listOf(
+            com.example.data.local.TransactionEntity(
+                id = 10L,
+                holdingId = 1L,
+                symbol = "AAPL",
+                assetName = "Apple Inc.",
+                assetClass = com.example.domain.model.AssetClass.STOCK.name,
+                type = com.example.domain.model.TransactionType.BUY.name,
+                quantity = 10.0,
+                unitType = UnitType.SHARES.name,
+                unitPriceNative = 100.0,
+                totalAmountNative = 1_000.0,
+                nativeCurrency = "USD",
+                timestampMillis = b0 * 1000L
+            ),
+            com.example.data.local.TransactionEntity(
+                id = 11L,
+                holdingId = 1L,
+                symbol = "AAPL",
+                assetName = "Apple Inc.",
+                assetClass = com.example.domain.model.AssetClass.STOCK.name,
+                type = com.example.domain.model.TransactionType.SELL.name,
+                quantity = 10.0,
+                unitType = UnitType.SHARES.name,
+                unitPriceNative = 150.0,
+                totalAmountNative = 1_500.0,
+                nativeCurrency = "USD",
+                realizedPnlNative = 500.0,
+                depositedToCash = true,
+                timestampMillis = b1 * 1000L
+            )
+        )
+        val historicalFx = mapOf(
+            "IDR" to listOf(
+                com.example.domain.model.HistoricalPoint(b0, 15_000.0),
+                com.example.domain.model.HistoricalPoint(b1, 16_000.0),
+                com.example.domain.model.HistoricalPoint(b2, 16_500.0)
+            )
+        )
+        val fxEntities = listOf(
+            com.example.data.local.FxRateEntity("IDR", 16_500.0, "Frankfurter", nowMs),
+            com.example.data.local.FxRateEntity("USD", 1.0, "Frankfurter", nowMs)
+        )
+
+        // AAPL realized = 24M - 15M = +9M (Asset = $500 * 16,500 = 8.25M, FX = 0.75M)
+        // CASH-USD unrealized FX = $1,500 * (16,500 - 16,000) = +0.75M
+        // Combined Total = +9.75M (Asset = 8.25M, FX = 1.50M) over Rp15M external capital = +65%
+        for (useMwr in listOf(true, false)) {
+            val dash = com.example.data.repository.PortfolioRepository.buildDashboardData(
+                holdingEntities = listOf(cashUsdHolding),
+                quoteEntities = emptyList(),
+                fxEntities = fxEntities,
+                transactionEntities = foreignExitTxs,
+                prefs = com.example.data.local.UserPreferences(
+                    displayCurrency = com.example.domain.model.SupportedCurrency.IDR,
+                    useMoneyWeightedReturn = useMwr
+                ),
+                nowMillis = nowMs,
+                historicalFxRatesPerUsdOverride = historicalFx
+            )
+            assertEquals(9_750_000.0, dash.totalUnrealizedGainDisplay!!, 0.01)
+            assertEquals(8_250_000.0, dash.totalUnrealizedAssetGainDisplay!!, 0.01)
+            assertEquals(1_500_000.0, dash.totalUnrealizedFxGainDisplay!!, 0.01)
+            assertEquals(65.0, dash.totalUnrealizedGainPercent!!, 0.01)
+            assertEquals(55.0, dash.totalUnrealizedAssetGainPercent!!, 0.01)
+            assertEquals(10.0, dash.totalUnrealizedFxGainPercent!!, 0.01)
+
+            // Reconciles cleanly with Movement Since Inception
+            val movement = com.example.data.repository.PortfolioRepository.computeDualMovementTimelines(
+                buckets = listOf(b0, b1, b2),
+                bucketSeconds = daySec,
+                nowMillis = nowMs,
+                transactions = foreignExitTxs.map { it.toDomain() },
+                currentHoldings = listOf(cashUsdHolding.toDomain()),
+                historicalPricesBySymbol = emptyMap(),
+                cachedQuotePriceBySymbol = emptyMap(),
+                effectiveCurrencyBySymbol = mapOf("AAPL" to "USD", "CASH-USD" to "USD"),
+                fxRates = mapOf("USD" to 1.0, "IDR" to 16_500.0),
+                displayCurrency = com.example.domain.model.SupportedCurrency.IDR,
+                respectBuyDates = true,
+                useMoneyWeightedReturn = useMwr,
+                historicalFxRatesPerUsd = historicalFx
+            )
+            assertEquals(dash.totalUnrealizedGainDisplay, movement.latestTotalReturnDisplay, 0.01)
+            assertEquals(dash.totalUnrealizedAssetGainDisplay, movement.latestAssetPnlDisplay, 0.01)
+            assertEquals(dash.totalUnrealizedFxGainDisplay, movement.latestFxPnlDisplay, 0.01)
+            assertEquals(dash.totalUnrealizedGainPercent, movement.latestReturnPercent, 0.01)
+        }
+    }
 }
-
-
-
-
