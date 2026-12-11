@@ -61,6 +61,7 @@ import com.example.domain.model.ChartTimezoneMode
 import com.example.domain.model.MovementGraphMode
 import com.example.domain.model.PortfolioDashboardData
 import com.example.domain.model.RefreshInterval
+import com.example.domain.model.ReturnCalculationMode
 import com.example.domain.model.SupportedCurrency
 import com.example.domain.model.ThemeMode
 import com.example.ui.theme.NumericTextStyles
@@ -80,7 +81,7 @@ fun SettingsScreen(
     onSelectDisplayCurrency: (SupportedCurrency) -> Unit,
     onToggleCompactNumbers: (Boolean) -> Unit,
     onToggleShowPnlOnCards: (Boolean) -> Unit,
-    onToggleMoneyWeightedReturn: (Boolean) -> Unit,
+    onSelectReturnCalculationMode: (ReturnCalculationMode) -> Unit,
     onToggleExtendedHoursPrice: (Boolean) -> Unit,
     onSelectOverviewGraphMode: (MovementGraphMode) -> Unit,
     onSelectDefaultChartTimeframe: (ChartTimeframe) -> Unit,
@@ -448,13 +449,40 @@ fun SettingsScreen(
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                    SettingsToggleRow(
-                        title = "Money-Weighted Return (MWR %)",
-                        subtitle = "Calculate profit % relative to invested capital and cash flow timing",
-                        checked = dashboard.useMoneyWeightedReturn,
-                        onCheckedChange = onToggleMoneyWeightedReturn,
-                        testTag = "switch_time_weighted_return"
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val activeReturnMode = dashboard.effectiveReturnCalculationMode
+                        Text(
+                            text = "Return % Method",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = when (activeReturnMode) {
+                                ReturnCalculationMode.MWR -> "Money-Weighted (MWR %): Profit relative to total invested capital & cash flow timing."
+                                ReturnCalculationMode.TWR -> "Time-Weighted (TWR %): Compounded strategy return across sub-periods, removing deposit & withdrawal distortion."
+                                ReturnCalculationMode.COST -> "Cost Basis (%): Total profit relative to open & realized cost basis."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ReturnCalculationMode.entries.forEach { mode ->
+                                val selected = activeReturnMode == mode
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { onSelectReturnCalculationMode(mode) },
+                                    label = { Text(mode.label) },
+                                    leadingIcon = if (selected) {
+                                        { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                    } else null,
+                                    modifier = Modifier.testTag("settings_return_mode_${mode.name.lowercase()}")
+                                )
+                            }
+                        }
+                    }
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 

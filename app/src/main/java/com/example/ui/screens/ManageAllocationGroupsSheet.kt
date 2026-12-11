@@ -59,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -598,7 +599,7 @@ private fun GroupColorSwatch(
                 Icon(
                     imageVector = Icons.Filled.Check,
                     contentDescription = "Selected color",
-                    tint = Color.White,
+                    tint = if (color.luminance() > 0.45f) Color(0xFF141816) else Color.White,
                     modifier = Modifier.size(14.dp)
                 )
             }

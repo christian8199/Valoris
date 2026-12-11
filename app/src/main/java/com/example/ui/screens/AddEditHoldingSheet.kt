@@ -275,8 +275,11 @@ fun AddEditHoldingSheet(
                                     AssetClass.CASH -> {
                                         unitType = UnitType.CURRENCY_UNIT
                                         if (nativeCurrency.isBlank()) nativeCurrency = "IDR"
+                                        val wasPreviousCash = symbol.startsWith("CASH-")
                                         symbol = "CASH-$nativeCurrency"
-                                        if (assetName.isBlank()) assetName = "$nativeCurrency Cash"
+                                        if (assetName.isBlank() || !wasPreviousCash) {
+                                            assetName = "${SupportedCurrency.fromCode(nativeCurrency).displayName} Cash"
+                                        }
                                     }
                                     AssetClass.COMMODITY -> {
                                         if (unitType == UnitType.CURRENCY_UNIT) unitType = UnitType.GRAMS
@@ -311,7 +314,7 @@ fun AddEditHoldingSheet(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    SupportedCurrency.entries.take(8).forEach { cur ->
+                    SupportedCurrency.entries.forEach { cur ->
                         FilterChip(
                             selected = nativeCurrency.equals(cur.code, true),
                             onClick = {

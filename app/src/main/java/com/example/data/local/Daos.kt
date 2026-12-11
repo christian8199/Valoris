@@ -104,8 +104,14 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions WHERE id = :id LIMIT 1")
     suspend fun getTransactionById(id: Long): TransactionEntity?
 
+    @Query("SELECT * FROM transactions WHERE linkGroupId = :linkGroupId")
+    suspend fun getTransactionsByLinkGroupId(linkGroupId: String): List<TransactionEntity>
+
     @Query("DELETE FROM transactions WHERE id = :id")
     suspend fun deleteTransactionById(id: Long)
+
+    @Query("DELETE FROM transactions WHERE id IN (:ids)")
+    suspend fun deleteTransactionsByIds(ids: List<Long>)
 
     @Query("DELETE FROM transactions WHERE holdingId = :holdingId")
     suspend fun deleteTransactionsForHolding(holdingId: Long)

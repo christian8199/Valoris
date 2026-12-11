@@ -107,7 +107,8 @@ data class BackupTransaction(
     val counterCurrency: String? = null,
     val counterAmount: Double? = null,
     val timestampMillis: Long,
-    val note: String = ""
+    val note: String = "",
+    val linkGroupId: String? = null
 ) {
     fun toEntity(resolvedHoldingId: Long? = holdingId, resolvedId: Long = 0L): TransactionEntity {
         val safeAssetClass = runCatching { AssetClass.valueOf(assetClass.trim().uppercase()) }
@@ -134,7 +135,8 @@ data class BackupTransaction(
             counterCurrency = counterCurrency?.trim()?.uppercase()?.takeIf { it.isNotBlank() },
             counterAmount = counterAmount?.takeIf { it.isFinite() && it >= 0.0 },
             timestampMillis = timestampMillis.takeIf { it > 0L } ?: System.currentTimeMillis(),
-            note = note
+            note = note,
+            linkGroupId = linkGroupId?.trim()?.takeIf { it.isNotBlank() }
         )
     }
 
@@ -156,7 +158,8 @@ data class BackupTransaction(
             counterCurrency = entity.counterCurrency,
             counterAmount = entity.counterAmount,
             timestampMillis = entity.timestampMillis,
-            note = entity.note
+            note = entity.note,
+            linkGroupId = entity.linkGroupId
         )
     }
 }
@@ -213,6 +216,7 @@ data class BackupPreferences(
     val useCompactNumbers: Boolean = false,
     val showPnlOnCards: Boolean = true,
     val useMoneyWeightedReturn: Boolean = true,
+    val returnCalculationMode: String? = null,
     val showExtendedHoursPrice: Boolean = false,
     val overviewGraphMode: String = MovementGraphMode.ASSET_VALUE.name,
     val defaultChartTimeframe: String = ChartTimeframe.MONTH.name,
@@ -221,25 +225,35 @@ data class BackupPreferences(
     val allocationChartMode: String = AllocationChartMode.BY_CLASS.name,
     val customAllocationGroups: List<BackupCustomAllocationGroup> = emptyList()
 ) {
-    companion object {
-        fun fromUserPreferences(prefs: UserPreferences): BackupPreferences = BackupPreferences(
-            displayCurrency = prefs.displayCurrency.code,
-            isBalanceHidden = prefs.isBalanceHidden,
-            refreshIntervalMinutes = prefs.refreshInterval.minutes,
-            themeMode = prefs.themeMode.name,
-            useCompactNumbers = prefs.useCompactNumbers,
-            showPnlOnCards = prefs.showPnlOnCards,
-            useMoneyWeightedReturn = prefs.useMoneyWeightedReturn,
-            showExtendedHoursPrice = prefs.showExtendedHoursPrice,
-            overviewGraphMode = prefs.overviewGraphMode.name,
-            defaultChartTimeframe = prefs.defaultChartTimeframe.name,
-            chartTimezoneMode = prefs.chartTimezoneMode.name,
-            ignoreFxChangesInGraph = prefs.ignoreFxChangesInGraph,
-            allocationChartMode = prefs.allocationChartMode.name,
-            customAllocationGroups = prefs.customAllocationGroups.map {
-                BackupCustomAllocationGroup.fromDomain(it)
-            }
+    fun resolvedReturnCalculationMode(): com.example.domain.model.ReturnCalculationMode =
+        com.example.domain.model.ReturnCalculationMode.fromName(
+            name = returnCalculationMode,
+            legacyUseMwr = useMoneyWeightedReturn
         )
+
+    companion object {
+        fun fromUserPreferences(prefs: UserPreferences): BackupPreferences {
+            val mode = prefs.effectiveReturnCalculationMode
+            return BackupPreferences(
+                displayCurrency = prefs.displayCurrency.code,
+                isBalanceHidden = prefs.isBalanceHidden,
+                refreshIntervalMinutes = prefs.refreshInterval.minutes,
+                themeMode = prefs.themeMode.name,
+                useCompactNumbers = prefs.useCompactNumbers,
+                showPnlOnCards = prefs.showPnlOnCards,
+                useMoneyWeightedReturn = mode == com.example.domain.model.ReturnCalculationMode.MWR,
+                returnCalculationMode = mode.name,
+                showExtendedHoursPrice = prefs.showExtendedHoursPrice,
+                overviewGraphMode = prefs.overviewGraphMode.name,
+                defaultChartTimeframe = prefs.defaultChartTimeframe.name,
+                chartTimezoneMode = prefs.chartTimezoneMode.name,
+                ignoreFxChangesInGraph = prefs.ignoreFxChangesInGraph,
+                allocationChartMode = prefs.allocationChartMode.name,
+                customAllocationGroups = prefs.customAllocationGroups.map {
+                    BackupCustomAllocationGroup.fromDomain(it)
+                }
+            )
+        }
     }
 }
 

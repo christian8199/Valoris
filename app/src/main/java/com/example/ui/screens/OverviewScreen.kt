@@ -70,12 +70,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.repository.PortfolioRepository
 import com.example.domain.model.AllocationChartMode
 import com.example.domain.model.AssetPreset
 import com.example.domain.model.CustomAllocationSlice
 import com.example.domain.model.MovementGraphMode
 import com.example.domain.model.PortfolioDashboardData
 import com.example.domain.model.PortfolioMovementData
+import com.example.domain.model.ReturnCalculationMode
 import com.example.domain.model.SupportedCurrency
 import com.example.domain.model.ValuedHolding
 import com.example.ui.components.AllocationDonutChart
@@ -376,6 +378,17 @@ fun OverviewScreen(
                                 }
                             }
 
+                            val activeReturnMode = dashboard.effectiveReturnCalculationMode
+                            val useLiveTwrHeadline = activeReturnMode == ReturnCalculationMode.TWR &&
+                                !movement.isLoading &&
+                                movement.coversSinceInception &&
+                                (movement.pnlTimeline.isNotEmpty() || movement.totalTimeline.isNotEmpty())
+                            val headlineGainPct = if (useLiveTwrHeadline) {
+                                movement.latestReturnPercent
+                            } else {
+                                dashboard.totalUnrealizedGainPercent
+                            }
+
                             dashboard.totalUnrealizedGainDisplay?.let { totalGain ->
                                 val isPnlGain = totalGain >= 0.0
                                 val pnlColor = if (isPnlGain) {
@@ -393,7 +406,7 @@ fun OverviewScreen(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         Text(
-                                            text = if (dashboard.useMoneyWeightedReturn) "P&L · MWR" else "P&L · Cost",
+                                            text = "P&L · ${activeReturnMode.label}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = wealthColors.onHeroCardMuted,
                                             maxLines = 1,
@@ -409,7 +422,7 @@ fun OverviewScreen(
                                                 )
                                             } (${
                                                 CurrencyFormatter.formatPercent(
-                                                    dashboard.totalUnrealizedGainPercent ?: 0.0
+                                                    headlineGainPct ?: 0.0
                                                 )
                                             })",
                                             style = NumericTextStyles.badge,
@@ -424,12 +437,22 @@ fun OverviewScreen(
                             if (dashboard.totalUnrealizedFxGainDisplay != null && dashboard.totalUnrealizedAssetGainDisplay != null) {
                                 val assetGain = dashboard.totalUnrealizedAssetGainDisplay
                                 val fxGain = dashboard.totalUnrealizedFxGainDisplay
+                                val (resolvedAssetPct, resolvedFxPct) = if (useLiveTwrHeadline) {
+                                    PortfolioRepository.computeProportionalTwrBreakdown(
+                                        headlineTwrPct = headlineGainPct,
+                                        totalPnl = dashboard.totalUnrealizedGainDisplay,
+                                        assetPnl = assetGain,
+                                        fxPnl = fxGain
+                                    )
+                                } else {
+                                    dashboard.totalUnrealizedAssetGainPercent to dashboard.totalUnrealizedFxGainPercent
+                                }
                                 val assetColor = if (assetGain >= 0.0) wealthColors.heroBadgeGain else wealthColors.heroBadgeLoss
                                 val fxColor = if (fxGain >= 0.0) wealthColors.heroBadgeGain else wealthColors.heroBadgeLoss
-                                val assetPctSuffix = dashboard.totalUnrealizedAssetGainPercent?.let {
+                                val assetPctSuffix = resolvedAssetPct?.let {
                                     " (${CurrencyFormatter.formatPercent(it)})"
                                 } ?: ""
-                                val fxPctSuffix = dashboard.totalUnrealizedFxGainPercent?.let {
+                                val fxPctSuffix = resolvedFxPct?.let {
                                     " (${CurrencyFormatter.formatPercent(it)})"
                                 } ?: ""
 
@@ -813,8 +836,10 @@ fun OverviewScreen(
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                val effectiveReturnMode = dashboard.effectiveReturnCalculationMode
                                 val periodLabel = remember(
                                     isOverviewReturnMode,
+                                    effectiveReturnMode,
                                     movement.totalTimeline.size,
                                     movement.pnlTimeline.size,
                                     movement.timeframe,
@@ -841,16 +866,22 @@ fun OverviewScreen(
                                             )
                                             "$amountTxt (${CurrencyFormatter.formatPercent(movement.latestReturnPercent)})"
                                         } else if (!movement.coversSinceInception && movement.pnlTimeline.size >= 2) {
-                                            val firstPnl = movement.pnlTimeline.firstOrNull()?.totalReturnDisplay ?: 0.0
-                                            val lastPnl = movement.pnlTimeline.lastOrNull()?.totalReturnDisplay ?: 0.0
+                                            val firstPoint = movement.pnlTimeline.firstOrNull()
+                                            val lastPoint = movement.pnlTimeline.lastOrNull()
+                                            val firstPnl = firstPoint?.totalReturnDisplay ?: 0.0
+                                            val lastPnl = lastPoint?.totalReturnDisplay ?: 0.0
                                             val pnlWindow = lastPnl - firstPnl
-                                            val firstVal = movement.totalTimeline.firstOrNull { it.value > 0.0 }?.value
-                                                ?: movement.totalTimeline.firstOrNull()?.value
-                                                ?: 0.0
-                                            val windowReturnPct = if (firstVal > 0.0) {
-                                                (pnlWindow / firstVal) * 100.0
+                                            val windowReturnPct = if (effectiveReturnMode == com.example.domain.model.ReturnCalculationMode.TWR) {
+                                                val startFactor = firstPoint?.twrFactorAtPoint ?: 1.0
+                                                val endFactor = lastPoint?.twrFactorAtPoint ?: 1.0
+                                                if (startFactor > 1e-8) {
+                                                    ((endFactor / startFactor) - 1.0) * 100.0
+                                                } else 0.0
                                             } else {
-                                                0.0
+                                                val firstVal = movement.totalTimeline.firstOrNull { it.value > 0.0 }?.value
+                                                    ?: movement.totalTimeline.firstOrNull()?.value
+                                                    ?: 0.0
+                                                if (firstVal > 0.0) (pnlWindow / firstVal) * 100.0 else 0.0
                                             }
                                             val amountTxt = CurrencyFormatter.formatCompact(
                                                 amount = pnlWindow,
@@ -974,6 +1005,7 @@ fun OverviewScreen(
                         isBalanceHidden = dashboard.isBalanceHidden,
                         useCompactNumbers = dashboard.useCompactNumbers,
                         showPnlOnCards = dashboard.showPnlOnCards,
+                        returnCalculationMode = dashboard.effectiveReturnCalculationMode,
                         onClick = handleClick,
                         modifier = Modifier.widthIn(max = 760.dp)
                     )

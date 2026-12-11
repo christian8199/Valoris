@@ -104,6 +104,22 @@ fun CustomAllocationDonutChart(
     )
 }
 
+internal fun computeDonutSliceAngles(
+    percentages: List<Double>,
+    gapDegrees: Float = 3.5f
+): List<Pair<Float, Float>> {
+    if (percentages.isEmpty()) return emptyList()
+    var startAngle = -90f
+    return percentages.map { pct ->
+        val fullSweep = ((pct / 100.0) * 360.0).toFloat().coerceAtLeast(0f)
+        val effectiveGap = if (percentages.size > 1) minOf(gapDegrees, fullSweep * 0.35f) else 0f
+        val arcStart = startAngle + effectiveGap / 2f
+        val baseSweep = (fullSweep - effectiveGap).coerceAtLeast(0f)
+        startAngle += fullSweep
+        arcStart to baseSweep
+    }
+}
+
 @Composable
 fun GenericAllocationDonutChart(
     slices: List<DonutArcSlice>,
@@ -119,13 +135,9 @@ fun GenericAllocationDonutChart(
         label = "donut_sweep"
     )
     val sliceSpecs = remember(slices) {
-        val gapDegrees = if (slices.size > 1) 3.5f else 0f
-        var startAngle = -90f
-        slices.map { slice ->
-            val fullSweep = ((slice.percentage / 100.0) * 360.0).toFloat()
-            val arcStart = startAngle + gapDegrees / 2f
-            val baseSweep = fullSweep - gapDegrees
-            startAngle += fullSweep
+        val angles = computeDonutSliceAngles(slices.map { it.percentage })
+        slices.mapIndexed { index, slice ->
+            val (arcStart, baseSweep) = angles[index]
             Triple(slice.color, arcStart, baseSweep)
         }
     }
@@ -159,15 +171,18 @@ fun GenericAllocationDonutChart(
 
                         for (i in sliceSpecs.indices) {
                             val (sliceColor, arcStart, baseSweep) = sliceSpecs[i]
-                            drawArc(
-                                color = sliceColor,
-                                startAngle = arcStart,
-                                sweepAngle = (baseSweep * sweepScale).coerceAtLeast(1.5f),
-                                useCenter = false,
-                                topLeft = topLeft,
-                                size = arcSize,
-                                style = sliceStyle
-                            )
+                            val sweep = baseSweep * sweepScale
+                            if (sweep > 0.01f) {
+                                drawArc(
+                                    color = sliceColor,
+                                    startAngle = arcStart,
+                                    sweepAngle = sweep,
+                                    useCenter = false,
+                                    topLeft = topLeft,
+                                    size = arcSize,
+                                    style = sliceStyle
+                                )
+                            }
                         }
                     }
                 }

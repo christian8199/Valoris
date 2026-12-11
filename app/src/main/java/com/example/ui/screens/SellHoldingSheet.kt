@@ -50,7 +50,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.data.repository.PortfolioRepository
 import com.example.domain.model.AssetClass
+import com.example.domain.model.HistoricalPoint
 import com.example.domain.model.SupportedCurrency
 import com.example.domain.model.ValuedHolding
 import com.example.ui.theme.LocalWealthColors
@@ -63,7 +65,9 @@ fun SellHoldingSheet(
     target: ValuedHolding,
     displayCurrency: SupportedCurrency,
     onConfirmSell: (sellQuantity: Double, sellPricePerUnit: Double, depositProceedsToCash: Boolean, sellDateMillis: Long) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    liveRatesPerUsd: Map<String, Double> = emptyMap(),
+    historicalFxRatesPerUsd: Map<String, List<HistoricalPoint>> = emptyMap()
 ) {
     BackHandler(onBack = onDismiss)
 
@@ -319,7 +323,37 @@ fun SellHoldingSheet(
 
             // Live Sale Preview
             if (sellQty > 0.0 && sellQty <= holding.quantity + 1e-8) {
-                val proceedsDisplay = sellOutcome.proceedsNative * target.fxRateToDisplay
+                val isForeign = !holding.nativeCurrency.equals(displayCurrency.code, ignoreCase = true)
+                val sellFxToDisplay = remember(
+                    sellDateMillis,
+                    liveRatesPerUsd,
+                    historicalFxRatesPerUsd,
+                    isForeign,
+                    holding.nativeCurrency,
+                    displayCurrency.code,
+                    target.fxRateToDisplay
+                ) {
+                    if (!isForeign || liveRatesPerUsd.isEmpty()) {
+                        target.fxRateToDisplay
+                    } else {
+                        val dateRates = PortfolioRepository.lookupRatesPerUsdAtTimestamp(
+                            timestampSec = sellDateMillis / 1000L,
+                            historicalFxRatesPerUsd = historicalFxRatesPerUsd,
+                            liveRatesPerUsd = liveRatesPerUsd
+                        )
+                        val resolved = CurrencyFormatter.convert(
+                            amount = 1.0,
+                            fromCurrency = holding.nativeCurrency,
+                            toCurrency = displayCurrency.code,
+                            ratesPerUsd = dateRates
+                        )
+                        if (resolved.isFinite() && resolved > 0.0) resolved else target.fxRateToDisplay
+                    }
+                }
+                val proceedsDisplay = sellOutcome.proceedsNative * sellFxToDisplay
+                val usesHistoricalSellFx = isForeign &&
+                    target.fxRateToDisplay > 0.0 &&
+                    kotlin.math.abs(sellFxToDisplay - target.fxRateToDisplay) / target.fxRateToDisplay > 1e-4
                 Surface(
                     shape = MaterialTheme.shapes.medium,
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
@@ -367,11 +401,17 @@ fun SellHoldingSheet(
                                     fontWeight = FontWeight.Bold
                                 )
                                 if (holding.nativeCurrency != displayCurrency.code) {
+                                    val nativeTxt = CurrencyFormatter.formatAmount(
+                                        sellOutcome.proceedsNative,
+                                        holding.nativeCurrency
+                                    )
+                                    val rateSuffix = if (usesHistoricalSellFx) {
+                                        " · FX ${CurrencyFormatter.formatDate(sellDateMillis)}"
+                                    } else {
+                                        ""
+                                    }
                                     Text(
-                                        text = CurrencyFormatter.formatAmount(
-                                            sellOutcome.proceedsNative,
-                                            holding.nativeCurrency
-                                        ),
+                                        text = "$nativeTxt$rateSuffix",
                                         style = NumericTextStyles.subAmount,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -380,14 +420,13 @@ fun SellHoldingSheet(
                         }
 
                         sellOutcome.realizedGainNative?.let { gainNative ->
-                            val isForeign = !holding.nativeCurrency.equals(displayCurrency.code, ignoreCase = true)
                             val buyFx = target.avgBuyFxRateToDisplay ?: target.fxRateToDisplay
                             val avgCost = holding.averageCostPerUnit ?: 0.0
                             val clampedSell = sellQty.coerceIn(0.0, holding.quantity)
                             val costSoldDisplay = clampedSell * avgCost * buyFx
                             val assetGainDisplay = gainNative * target.fxRateToDisplay
                             val totalGainDisplay = if (isForeign && costSoldDisplay > 0.0) {
-                                (sellOutcome.proceedsNative * target.fxRateToDisplay) - costSoldDisplay
+                                proceedsDisplay - costSoldDisplay
                             } else {
                                 assetGainDisplay
                             }
@@ -492,7 +531,7 @@ fun SellHoldingSheet(
                 shape = MaterialTheme.shapes.medium,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = wealthColors.loss,
-                    contentColor = MaterialTheme.colorScheme.onPrimary
+                    contentColor = wealthColors.onLoss
                 )
             ) {
                 Text(if (isCash) "Confirm Withdrawal" else "Confirm Sell")

@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -47,6 +48,7 @@ import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -57,10 +59,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.LaunchedEffect
+import com.example.R
 import com.example.data.repository.PortfolioRepository
 import com.example.domain.model.ChartTimeframe
 import com.example.domain.model.HistoricalPoint
@@ -88,7 +92,8 @@ fun FxRatesScreen(
     onRefreshClick: () -> Unit,
     onConvertCurrency: (fromCurrency: String, toCurrency: String, fromAmount: Double, fxRate: Double, conversionDateMillis: Long) -> Unit = { _, _, _, _, _ -> },
     historicalFxRatesPerUsd: Map<String, List<HistoricalPoint>> = emptyMap(),
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenSettings: () -> Unit = {}
 ) {
     val wealthColors = LocalWealthColors.current
     var calcAmountText by remember { mutableStateOf("1000") }
@@ -160,14 +165,31 @@ fun FxRatesScreen(
                     )
                 }
 
-                TextButton(
-                    onClick = onRefreshClick,
-                    enabled = !isRefreshing,
-                    modifier = Modifier.testTag("fx_refresh_button")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(if (isRefreshing) "Syncing" else "Refresh")
+                    TextButton(
+                        onClick = onRefreshClick,
+                        enabled = !isRefreshing,
+                        modifier = Modifier.testTag("fx_refresh_button")
+                    ) {
+                        Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (isRefreshing) "Syncing" else "Refresh")
+                    }
+                    IconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier
+                            .testTag("open_settings_button")
+                            .minimumInteractiveComponentSize()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Settings,
+                            contentDescription = stringResource(R.string.cd_settings),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }
@@ -373,6 +395,9 @@ fun FxRatesScreen(
                                     fxChartRange = null
                                 },
                                 label = { Text("${cur.code}/${dashboard.displayCurrency.code}") },
+                                leadingIcon = if (selected) {
+                                    { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                } else null,
                                 modifier = Modifier.testTag("fx_chart_pair_${cur.code}")
                             )
                         }
@@ -393,6 +418,9 @@ fun FxRatesScreen(
                                     fxChartRange = null
                                 },
                                 label = { Text(tf.label) },
+                                leadingIcon = if (selected) {
+                                    { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                } else null,
                                 modifier = Modifier.testTag("fx_chart_tf_${tf.label}")
                             )
                         }

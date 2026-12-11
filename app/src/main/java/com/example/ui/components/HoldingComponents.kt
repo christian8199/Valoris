@@ -48,6 +48,7 @@ import com.example.domain.model.AssetClass
 import com.example.domain.model.ExtendedSessionBadgeType
 import com.example.domain.model.MarketStatus
 import com.example.domain.model.QuoteStatus
+import com.example.domain.model.ReturnCalculationMode
 import com.example.domain.model.SupportedCurrency
 import com.example.domain.model.ValuedHolding
 import com.example.ui.theme.LocalWealthColors
@@ -62,6 +63,7 @@ fun HoldingLedgerCard(
     isBalanceHidden: Boolean,
     useCompactNumbers: Boolean = false,
     showPnlOnCards: Boolean = true,
+    returnCalculationMode: ReturnCalculationMode = ReturnCalculationMode.MWR,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -119,7 +121,8 @@ fun HoldingLedgerCard(
         item.unrealizedGainDisplay,
         item.unrealizedGainPercent,
         displayCurrency.code,
-        isBalanceHidden
+        isBalanceHidden,
+        returnCalculationMode
     ) {
         val gain = item.unrealizedGainDisplay
         val showForThisCard = !isCash || !holding.nativeCurrency.equals(displayCurrency.code, ignoreCase = true)
@@ -131,7 +134,7 @@ fun HoldingLedgerCard(
                 showSign = true
             )
             val pnlPctText = CurrencyFormatter.formatPercent(item.unrealizedGainPercent ?: 0.0)
-            val prefix = if (isCash) "FX P&L" else "P&L"
+            val prefix = if (isCash) "FX P&L · ${returnCalculationMode.label}" else "P&L · ${returnCalculationMode.label}"
             "$prefix $pnlAmountText ($pnlPctText)"
         } else {
             null

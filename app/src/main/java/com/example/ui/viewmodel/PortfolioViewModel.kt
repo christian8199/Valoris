@@ -21,6 +21,7 @@ import com.example.domain.model.PortfolioDashboardData
 import com.example.domain.model.PortfolioHistorySummary
 import com.example.domain.model.PortfolioMovementData
 import com.example.domain.model.RefreshInterval
+import com.example.domain.model.ReturnCalculationMode
 import com.example.domain.model.SearchSuggestion
 import com.example.domain.model.SortOption
 import com.example.domain.model.SupportedCurrency
@@ -258,7 +259,7 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
         val txSignature: List<TxReloadSig>,
         val hasData: Boolean,
         val includeExtendedHours: Boolean,
-        val useMoneyWeightedReturn: Boolean,
+        val returnCalculationMode: ReturnCalculationMode,
         val ignoreFxChangesInGraph: Boolean,
         val defaultTimeframe: ChartTimeframe,
         val usdToDisplayRate: Double,
@@ -296,7 +297,7 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
                     },
                     hasData = dash.valuedHoldings.isNotEmpty() || txs.isNotEmpty(),
                     includeExtendedHours = dash.showExtendedHoursPrice,
-                    useMoneyWeightedReturn = dash.useMoneyWeightedReturn,
+                    returnCalculationMode = dash.effectiveReturnCalculationMode,
                     ignoreFxChangesInGraph = dash.ignoreFxChangesInGraph,
                     defaultTimeframe = dash.defaultChartTimeframe,
                     usdToDisplayRate = dash.usdToDisplayRate,
@@ -322,7 +323,7 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
                             respectBuyDates = current.respectBuyDates,
                             displayCurrency = key.currency,
                             includeExtendedHours = key.includeExtendedHours,
-                            useMoneyWeightedReturn = key.useMoneyWeightedReturn,
+                            returnCalculationMode = key.returnCalculationMode,
                             ignoreFxChangesInGraph = key.ignoreFxChangesInGraph
                         )
                     } else {
@@ -330,7 +331,8 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
                             timeframe = targetTimeframe,
                             graphMode = current.graphMode,
                             respectBuyDates = current.respectBuyDates,
-                            useMoneyWeightedReturn = key.useMoneyWeightedReturn,
+                            returnCalculationMode = key.returnCalculationMode,
+                            useMoneyWeightedReturn = key.returnCalculationMode == ReturnCalculationMode.MWR,
                             ignoreFxChangesInGraph = key.ignoreFxChangesInGraph,
                             hasAnyBuyDates = false,
                             isLoading = false
@@ -350,7 +352,7 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
             respectBuyDates = current.respectBuyDates,
             displayCurrency = dash?.displayCurrency ?: SupportedCurrency.IDR,
             includeExtendedHours = dash?.showExtendedHoursPrice ?: false,
-            useMoneyWeightedReturn = dash?.useMoneyWeightedReturn ?: true,
+            returnCalculationMode = dash?.effectiveReturnCalculationMode ?: ReturnCalculationMode.MWR,
             ignoreFxChangesInGraph = dash?.ignoreFxChangesInGraph ?: false
         )
     }
@@ -368,7 +370,7 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
             respectBuyDates = !current.respectBuyDates,
             displayCurrency = dash?.displayCurrency ?: SupportedCurrency.IDR,
             includeExtendedHours = dash?.showExtendedHoursPrice ?: false,
-            useMoneyWeightedReturn = dash?.useMoneyWeightedReturn ?: true,
+            returnCalculationMode = dash?.effectiveReturnCalculationMode ?: ReturnCalculationMode.MWR,
             ignoreFxChangesInGraph = dash?.ignoreFxChangesInGraph ?: false
         )
     }
@@ -382,7 +384,7 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
             respectBuyDates = current.respectBuyDates,
             displayCurrency = dash?.displayCurrency ?: SupportedCurrency.IDR,
             includeExtendedHours = dash?.showExtendedHoursPrice ?: false,
-            useMoneyWeightedReturn = dash?.useMoneyWeightedReturn ?: true,
+            returnCalculationMode = dash?.effectiveReturnCalculationMode ?: ReturnCalculationMode.MWR,
             ignoreFxChangesInGraph = dash?.ignoreFxChangesInGraph ?: false,
             forceRefresh = true
         )
@@ -394,7 +396,7 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
         respectBuyDates: Boolean,
         displayCurrency: SupportedCurrency,
         includeExtendedHours: Boolean,
-        useMoneyWeightedReturn: Boolean,
+        returnCalculationMode: ReturnCalculationMode,
         ignoreFxChangesInGraph: Boolean,
         forceRefresh: Boolean = false
     ) {
@@ -404,7 +406,8 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
                 timeframe = timeframe,
                 graphMode = graphMode,
                 respectBuyDates = respectBuyDates,
-                useMoneyWeightedReturn = useMoneyWeightedReturn,
+                returnCalculationMode = returnCalculationMode,
+                useMoneyWeightedReturn = returnCalculationMode == ReturnCalculationMode.MWR,
                 ignoreFxChangesInGraph = ignoreFxChangesInGraph,
                 isLoading = true,
                 errorMessage = null
@@ -415,7 +418,8 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
                 respectBuyDates = respectBuyDates,
                 displayCurrency = displayCurrency,
                 includeExtendedHours = includeExtendedHours,
-                useMoneyWeightedReturn = useMoneyWeightedReturn,
+                useMoneyWeightedReturn = returnCalculationMode == ReturnCalculationMode.MWR,
+                returnCalculationMode = returnCalculationMode,
                 ignoreFxChangesInGraph = ignoreFxChangesInGraph,
                 forceRefresh = forceRefresh
             )
@@ -527,6 +531,12 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
     fun setShowPnlOnCards(show: Boolean) {
         viewModelScope.launch {
             repository.setShowPnlOnCards(show)
+        }
+    }
+
+    fun setReturnCalculationMode(mode: ReturnCalculationMode) {
+        viewModelScope.launch {
+            repository.setReturnCalculationMode(mode)
         }
     }
 
@@ -1031,6 +1041,7 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
                 symbol = item.holding.symbol,
                 assetClass = item.holding.assetClass,
                 unitType = item.holding.unitType,
+                nativeCurrency = item.holding.nativeCurrency,
                 timeframe = defaultTimeframe,
                 averageCostPerUnit = item.holding.averageCostPerUnit
             )
@@ -1049,6 +1060,7 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
             symbol = item.holding.symbol,
             assetClass = item.holding.assetClass,
             unitType = item.holding.unitType,
+            nativeCurrency = item.holding.nativeCurrency,
             timeframe = timeframe,
             averageCostPerUnit = item.holding.averageCostPerUnit
         )
@@ -1064,6 +1076,7 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
         symbol: String,
         assetClass: AssetClass,
         unitType: com.example.domain.model.UnitType,
+        nativeCurrency: String,
         timeframe: ChartTimeframe,
         averageCostPerUnit: Double? = null
     ) {
@@ -1078,9 +1091,12 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
                 includeExtendedHours = includeExtended,
                 ignoreFxChangesInGraph = ignoreFx
             )
-            val isTroyOzToGramsChart = assetClass == AssetClass.COMMODITY &&
-                unitType == com.example.domain.model.UnitType.GRAMS &&
-                !com.example.util.CurrencyFormatter.isPerGramCommoditySymbol(symbol)
+            val isTroyOzToGramsChart = com.example.util.CurrencyFormatter.requiresTroyOzToGramsConversion(
+                assetClass = assetClass,
+                unitType = unitType,
+                symbol = symbol,
+                quoteCurrency = nativeCurrency
+            )
             val scaleFactor = if (isTroyOzToGramsChart) {
                 1.0 / com.example.util.CurrencyFormatter.GRAMS_PER_TROY_OZ
             } else {
@@ -1093,7 +1109,8 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
                             assetClass = assetClass,
                             unitType = unitType,
                             marketQuoteNative = pt.value,
-                            symbol = symbol
+                            symbol = symbol,
+                            quoteCurrency = nativeCurrency
                         )
                     )
                 }

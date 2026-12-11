@@ -22,10 +22,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -46,9 +48,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.repository.PortfolioRepository
 import com.example.domain.model.AssetClass
 import com.example.domain.model.HistoryFilterType
@@ -71,7 +75,8 @@ fun HistoryScreen(
     onSearchQueryChange: (String) -> Unit,
     onDeleteTransaction: (transactionId: Long, symbol: String) -> Unit,
     onAddHoldingClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenSettings: () -> Unit = {}
 ) {
     val wealthColors = LocalWealthColors.current
     var pendingDelete by remember { mutableStateOf<TransactionDisplayItem?>(null) }
@@ -101,21 +106,44 @@ fun HistoryScreen(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         item(key = "history_header", contentType = "header") {
-            Column(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 760.dp)
+                    .widthIn(max = 760.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Trade History",
-                    style = MaterialTheme.typography.displayMedium,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Text(
-                    text = "Buy & sell ledger (${dashboard.displayCurrency.code})",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
+                ) {
+                    Text(
+                        text = "Trade History",
+                        style = MaterialTheme.typography.displayMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Buy & sell ledger (${dashboard.displayCurrency.code})",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                IconButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier
+                        .testTag("open_settings_button")
+                        .minimumInteractiveComponentSize()
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Settings,
+                        contentDescription = stringResource(R.string.cd_settings),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
 
@@ -193,12 +221,12 @@ fun HistoryScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Spacer(modifier = Modifier.height(2.dp))
-                            Text(
+                                Text(
                                 text = CurrencyFormatter.formatPreferenceAmount(
                                     amount = historySummary.totalInvestedDisplay,
                                     currencyCode = dashboard.displayCurrency.code,
                                     isHidden = dashboard.isBalanceHidden,
-                                    useCompact = true
+                                    useCompact = dashboard.useCompactNumbers
                                 ),
                                 style = NumericTextStyles.cardAmount,
                                 fontWeight = FontWeight.Bold,
@@ -219,7 +247,7 @@ fun HistoryScreen(
                                     amount = historySummary.totalProceedsDisplay,
                                     currencyCode = dashboard.displayCurrency.code,
                                     isHidden = dashboard.isBalanceHidden,
-                                    useCompact = true
+                                    useCompact = dashboard.useCompactNumbers
                                 ),
                                 style = NumericTextStyles.cardAmount,
                                 fontWeight = FontWeight.Bold,
@@ -246,7 +274,7 @@ fun HistoryScreen(
                                     amount = realized,
                                     currencyCode = dashboard.displayCurrency.code,
                                     isHidden = dashboard.isBalanceHidden,
-                                    useCompact = true,
+                                    useCompact = dashboard.useCompactNumbers,
                                     showSign = true
                                 ),
                                 style = NumericTextStyles.cardAmount,
@@ -305,10 +333,14 @@ fun HistoryScreen(
                             HistoryFilterType.SELL -> historySummary.sellCount
                             HistoryFilterType.MOVED -> historySummary.movedCount
                         }
+                        val selected = selectedFilter == filter
                         FilterChip(
-                            selected = selectedFilter == filter,
+                            selected = selected,
                             onClick = { onFilterSelect(filter) },
                             label = { Text("${filter.label} ($count)") },
+                            leadingIcon = if (selected) {
+                                { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                            } else null,
                             modifier = Modifier.testTag("history_filter_${filter.name.lowercase()}")
                         )
                     }
@@ -368,29 +400,54 @@ fun HistoryScreen(
         val tx = item.transaction
         val isCash = tx.assetClass == AssetClass.CASH
         val isCashMove = PortfolioRepository.isCashPurchaseDeduction(tx)
+        val isCashFundedBuy = PortfolioRepository.isCashFundedAssetBuy(tx)
         val movedTarget = PortfolioRepository.extractMovedTargetSymbol(tx)
+        val isCurrencyConversion = isCash && !tx.counterCurrency.isNullOrBlank() &&
+            tx.note.startsWith("Converted", ignoreCase = true)
+        val isLinked = !tx.linkGroupId.isNullOrBlank() || isCashMove || isCashFundedBuy || isCurrencyConversion
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
             title = {
                 Text(
-                    if (isCashMove) "Delete Cash Move Record?" else "Delete ${tx.type.label} Record?"
+                    when {
+                        isCurrencyConversion -> "Delete Currency Conversion?"
+                        isCashMove -> "Delete Linked Cash Transfer?"
+                        isCashFundedBuy -> "Delete Cash-Funded Buy?"
+                        else -> "Delete ${tx.type.label} Record?"
+                    }
                 )
             },
             text = {
-                val actionLabel = when {
-                    isCash && isCashMove -> if (movedTarget != null) "transfer to $movedTarget" else "cash move"
-                    isCash && tx.type == TransactionType.BUY -> "deposit"
-                    isCash -> "withdrawal"
-                    else -> tx.type.label.lowercase()
+                val message = when {
+                    isCurrencyConversion -> {
+                        val counter = tx.counterCurrency.orEmpty()
+                        "Remove this ${tx.symbol} / $counter currency conversion (${CurrencyFormatter.formatDate(tx.timestampMillis)})? Both linked cash legs will be removed and your cash balances and movement graphs will be recalculated."
+                    }
+                    isCash && isCashMove -> {
+                        val targetText = if (movedTarget != null) "transfer to $movedTarget" else "cash transfer"
+                        "Remove this ${tx.symbol} $targetText (${CurrencyFormatter.formatDate(tx.timestampMillis)})? Both the cash deduction and its linked asset buy record will be removed, and balances and movement graphs will be recalculated."
+                    }
+                    isCashFundedBuy -> {
+                        "Remove this cash-funded ${tx.symbol} buy (${CurrencyFormatter.formatDate(tx.timestampMillis)})? Both this buy and its linked cash deduction will be removed, and your cash balance, holding balance, and movement graphs will be recalculated."
+                    }
+                    isLinked -> {
+                        "Remove this ${tx.symbol} record (${CurrencyFormatter.formatDate(tx.timestampMillis)}) and its linked ledger entry? Affected balances and movement graphs will be recalculated."
+                    }
+                    else -> {
+                        val actionLabel = when {
+                            isCash && tx.type == TransactionType.BUY -> "deposit"
+                            isCash -> "withdrawal"
+                            else -> tx.type.label.lowercase()
+                        }
+                        val cashNote = if (tx.type == TransactionType.SELL && tx.depositedToCash) {
+                            ", settled cash proceeds,"
+                        } else {
+                            ""
+                        }
+                        "Remove this ${tx.symbol} $actionLabel (${CurrencyFormatter.formatDate(tx.timestampMillis)}) record? Your ${tx.symbol} holding balance$cashNote and movement graphs will be recalculated."
+                    }
                 }
-                val cashNote = if (tx.type == TransactionType.SELL && tx.depositedToCash) {
-                    ", settled cash proceeds,"
-                } else {
-                    ""
-                }
-                Text(
-                    "Remove this ${tx.symbol} $actionLabel (${CurrencyFormatter.formatDate(tx.timestampMillis)}) record? Your ${tx.symbol} holding balance$cashNote and movement graphs will be recalculated."
-                )
+                Text(message)
             },
             confirmButton = {
                 TextButton(

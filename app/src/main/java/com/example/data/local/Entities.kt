@@ -90,7 +90,8 @@ data class NetWorthSnapshotEntity(
     tableName = "transactions",
     indices = [
         Index(value = ["timestampMillis"]),
-        Index(value = ["symbol"])
+        Index(value = ["symbol"]),
+        Index(value = ["linkGroupId"])
     ]
 )
 data class TransactionEntity(
@@ -110,7 +111,8 @@ data class TransactionEntity(
     val counterCurrency: String? = null,
     val counterAmount: Double? = null,
     val timestampMillis: Long,
-    val note: String = ""
+    val note: String = "",
+    val linkGroupId: String? = null
 ) {
     fun toDomain(): AssetTransaction = AssetTransaction(
         id = id,
@@ -129,7 +131,8 @@ data class TransactionEntity(
         counterCurrency = counterCurrency,
         counterAmount = counterAmount,
         timestampMillis = timestampMillis,
-        note = note
+        note = note,
+        linkGroupId = linkGroupId
     )
 
     companion object {
@@ -150,7 +153,8 @@ data class TransactionEntity(
             counterCurrency = tx.counterCurrency?.trim()?.uppercase(),
             counterAmount = tx.counterAmount,
             timestampMillis = tx.timestampMillis,
-            note = tx.note
+            note = tx.note,
+            linkGroupId = tx.linkGroupId
         )
     }
 }

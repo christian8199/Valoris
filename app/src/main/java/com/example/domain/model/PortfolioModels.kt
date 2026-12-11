@@ -39,6 +39,20 @@ enum class ThemeMode(val label: String) {
     }
 }
 
+enum class ReturnCalculationMode(val label: String) {
+    MWR("MWR"),
+    TWR("TWR"),
+    COST("Cost");
+
+    companion object {
+        fun fromName(name: String?, legacyUseMwr: Boolean = true): ReturnCalculationMode {
+            val matched = entries.firstOrNull { it.name.equals(name, ignoreCase = true) }
+            if (matched != null) return matched
+            return if (legacyUseMwr) MWR else COST
+        }
+    }
+}
+
 enum class SupportedCurrency(
     val code: String,
     val symbol: String,
@@ -230,7 +244,8 @@ data class PortfolioDashboardData(
     val themeMode: ThemeMode,
     val useCompactNumbers: Boolean,
     val showPnlOnCards: Boolean,
-    val useMoneyWeightedReturn: Boolean = true,
+    val returnCalculationMode: ReturnCalculationMode = ReturnCalculationMode.MWR,
+    val useMoneyWeightedReturn: Boolean = (returnCalculationMode == ReturnCalculationMode.MWR),
     val showExtendedHoursPrice: Boolean = false,
     val overviewGraphMode: MovementGraphMode = MovementGraphMode.ASSET_VALUE,
     val defaultChartTimeframe: ChartTimeframe = ChartTimeframe.MONTH,
@@ -260,7 +275,14 @@ data class PortfolioDashboardData(
     val lastSyncEpoch: Long?,
     val fxSourceLabel: String,
     val hasStaleQuotes: Boolean
-)
+) {
+    val effectiveReturnCalculationMode: ReturnCalculationMode
+        get() = if (returnCalculationMode == ReturnCalculationMode.MWR && !useMoneyWeightedReturn) {
+            ReturnCalculationMode.COST
+        } else {
+            returnCalculationMode
+        }
+}
 
 enum class TransactionType(val label: String) {
     BUY("Buy"),
@@ -302,7 +324,8 @@ data class AssetTransaction(
     val counterCurrency: String? = null,
     val counterAmount: Double? = null,
     val timestampMillis: Long,
-    val note: String = ""
+    val note: String = "",
+    val linkGroupId: String? = null
 )
 
 @Immutable
@@ -374,7 +397,8 @@ data class PortfolioMovementData(
     val axisTimeframe: ChartTimeframe = timeframe,
     val graphMode: MovementGraphMode = MovementGraphMode.ASSET_VALUE,
     val respectBuyDates: Boolean = true,
-    val useMoneyWeightedReturn: Boolean = true,
+    val returnCalculationMode: ReturnCalculationMode = ReturnCalculationMode.MWR,
+    val useMoneyWeightedReturn: Boolean = (returnCalculationMode == ReturnCalculationMode.MWR),
     val ignoreFxChangesInGraph: Boolean = false,
     val hasAnyBuyDates: Boolean = false,
     val inceptionMillis: Long? = null,
@@ -395,4 +419,11 @@ data class PortfolioMovementData(
     val latestReturnPercent: Double = 0.0,
     val isLoading: Boolean = false,
     val errorMessage: String? = null
-)
+) {
+    val effectiveReturnCalculationMode: ReturnCalculationMode
+        get() = if (returnCalculationMode == ReturnCalculationMode.MWR && !useMoneyWeightedReturn) {
+            ReturnCalculationMode.COST
+        } else {
+            returnCalculationMode
+        }
+}

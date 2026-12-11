@@ -1,8 +1,11 @@
 package com.example
 
+import com.example.data.repository.PortfolioRepository
 import com.example.domain.model.UnitType
 import com.example.util.CurrencyFormatter
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -3447,5 +3450,571 @@ class PortfolioMathTest {
             assertEquals(dash.totalUnrealizedFxGainDisplay, movement.latestFxPnlDisplay, 0.01)
             assertEquals(dash.totalUnrealizedGainPercent, movement.latestReturnPercent, 0.01)
         }
+    }
+
+    @Test
+    fun holding_twr_removes_cash_flow_timing_bias_and_resets_after_full_exit() {
+        val daySec = 86_400L
+        val b0 = 20_000L * daySec
+        val b1 = b0 + daySec
+        val b2 = b0 + 2 * daySec
+        val b3 = b0 + 3 * daySec
+        val ratesPerUsd = mapOf("USD" to 1.0, "IDR" to 16_000.0)
+        val historicalFx = mapOf(
+            "IDR" to listOf(
+                com.example.domain.model.HistoricalPoint(b0, 15_000.0),
+                com.example.domain.model.HistoricalPoint(b1, 15_000.0),
+                com.example.domain.model.HistoricalPoint(b2, 15_000.0),
+                com.example.domain.model.HistoricalPoint(b3, 16_000.0)
+            )
+        )
+
+        // Prior closed cycle: buy 10 @ $100 -> sell 10 @ $200 (+100%)
+        // Re-entry active cycle:
+        //   b2: buy 1 @ $100 @ 15,000
+        //   b3: buy 99 @ $150 @ 15,000 (right before final FX move), current price = $150 @ 16,000
+        // Active cycle sub-periods:
+        //   leg 1 (b2 -> b3): 150*15,000 / (100*15,000) = 1.50 (+50%)
+        //   leg 2 (b3 -> now): 150*16,000 / (150*15,000) = 16/15 (+6.67%)
+        // Combined active TWR = 1.5 * (16/15) - 1 = +60.0%
+        val holding = com.example.domain.model.Holding(
+            id = 5L,
+            symbol = "NVDA",
+            name = "NVIDIA",
+            assetClass = com.example.domain.model.AssetClass.STOCK,
+            quantity = 100.0,
+            unitType = UnitType.SHARES,
+            averageCostPerUnit = 149.5,
+            nativeCurrency = "USD",
+            buyDateMillis = b2 * 1000L
+        )
+        val txs = listOf(
+            com.example.data.local.TransactionEntity(
+                id = 1L, holdingId = 5L, symbol = "NVDA", assetName = "NVIDIA",
+                assetClass = com.example.domain.model.AssetClass.STOCK.name,
+                type = com.example.domain.model.TransactionType.BUY.name,
+                quantity = 10.0, unitType = UnitType.SHARES.name,
+                unitPriceNative = 100.0, totalAmountNative = 1_000.0, nativeCurrency = "USD",
+                timestampMillis = b0 * 1000L
+            ),
+            com.example.data.local.TransactionEntity(
+                id = 2L, holdingId = 5L, symbol = "NVDA", assetName = "NVIDIA",
+                assetClass = com.example.domain.model.AssetClass.STOCK.name,
+                type = com.example.domain.model.TransactionType.SELL.name,
+                quantity = 10.0, unitType = UnitType.SHARES.name,
+                unitPriceNative = 200.0, totalAmountNative = 2_000.0, nativeCurrency = "USD",
+                realizedPnlNative = 1_000.0, timestampMillis = b1 * 1000L
+            ),
+            com.example.data.local.TransactionEntity(
+                id = 3L, holdingId = 5L, symbol = "NVDA", assetName = "NVIDIA",
+                assetClass = com.example.domain.model.AssetClass.STOCK.name,
+                type = com.example.domain.model.TransactionType.BUY.name,
+                quantity = 1.0, unitType = UnitType.SHARES.name,
+                unitPriceNative = 100.0, totalAmountNative = 100.0, nativeCurrency = "USD",
+                timestampMillis = b2 * 1000L
+            ),
+            com.example.data.local.TransactionEntity(
+                id = 4L, holdingId = 5L, symbol = "NVDA", assetName = "NVIDIA",
+                assetClass = com.example.domain.model.AssetClass.STOCK.name,
+                type = com.example.domain.model.TransactionType.BUY.name,
+                quantity = 99.0, unitType = UnitType.SHARES.name,
+                unitPriceNative = 150.0, totalAmountNative = 14_850.0, nativeCurrency = "USD",
+                timestampMillis = b3 * 1000L
+            )
+        )
+
+        val holdingTwr = com.example.data.repository.PortfolioRepository.calculateHoldingTwrPercent(
+            holding = holding,
+            holdingTransactions = txs,
+            currentUnitQuoteNative = 150.0,
+            fallbackSimplePercent = 0.0,
+            displayCurrency = com.example.domain.model.SupportedCurrency.IDR,
+            ratesPerUsd = ratesPerUsd,
+            historicalFxRatesPerUsd = historicalFx
+        )
+        assertEquals(60.0, holdingTwr!!, 0.05)
+
+        // Foreign CASH multi-deposit TWR honors FX rate progression cleanly
+        val cashHolding = com.example.domain.model.Holding(
+            id = 6L,
+            symbol = "CASH-USD",
+            name = "USD Cash",
+            assetClass = com.example.domain.model.AssetClass.CASH,
+            quantity = 200.0,
+            unitType = UnitType.CURRENCY_UNIT,
+            averageCostPerUnit = 1.0,
+            nativeCurrency = "USD",
+            buyDateMillis = b0 * 1000L
+        )
+        val cashTxs = listOf(
+            com.example.data.local.TransactionEntity(
+                id = 10L, holdingId = 6L, symbol = "CASH-USD", assetName = "USD Cash",
+                assetClass = com.example.domain.model.AssetClass.CASH.name,
+                type = com.example.domain.model.TransactionType.BUY.name,
+                quantity = 100.0, unitType = UnitType.CURRENCY_UNIT.name,
+                unitPriceNative = 1.0, totalAmountNative = 100.0, nativeCurrency = "USD",
+                timestampMillis = b0 * 1000L
+            ),
+            com.example.data.local.TransactionEntity(
+                id = 11L, holdingId = 6L, symbol = "CASH-USD", assetName = "USD Cash",
+                assetClass = com.example.domain.model.AssetClass.CASH.name,
+                type = com.example.domain.model.TransactionType.BUY.name,
+                quantity = 100.0, unitType = UnitType.CURRENCY_UNIT.name,
+                unitPriceNative = 1.0, totalAmountNative = 100.0, nativeCurrency = "USD",
+                timestampMillis = b3 * 1000L
+            )
+        )
+        val cashTwr = com.example.data.repository.PortfolioRepository.calculateHoldingTwrPercent(
+            holding = cashHolding,
+            holdingTransactions = cashTxs,
+            currentUnitQuoteNative = 1.0,
+            fallbackSimplePercent = 0.0,
+            displayCurrency = com.example.domain.model.SupportedCurrency.IDR,
+            ratesPerUsd = ratesPerUsd,
+            historicalFxRatesPerUsd = historicalFx
+        )
+        // Overall FX 15,000 -> 16,000 => +6.667% regardless of 2nd deposit timing
+        assertEquals(6.667, cashTwr!!, 0.05)
+    }
+
+    @Test
+    fun portfolio_twr_reconciles_with_movement_timeline_and_proportional_hero_attribution() {
+        val daySec = 86_400L
+        val b0 = 20_000L * daySec
+        val b1 = b0 + daySec
+        val b2 = b0 + 2 * daySec
+        val nowMs = b2 * 1000L
+
+        val rates = mapOf("USD" to 1.0, "IDR" to 16_000.0)
+        val fxEntities = listOf(
+            com.example.data.local.FxRateEntity("USD", 1.0, "Frankfurter", nowMs),
+            com.example.data.local.FxRateEntity("IDR", 16_000.0, "Frankfurter", nowMs)
+        )
+        val historicalFx = mapOf(
+            "IDR" to listOf(
+                com.example.domain.model.HistoricalPoint(b0, 15_000.0),
+                com.example.domain.model.HistoricalPoint(b1, 15_000.0),
+                com.example.domain.model.HistoricalPoint(b2, 16_000.0)
+            )
+        )
+
+        // Idle display-currency CASH-IDR should NOT dilute AAPL TWR
+        val aaplHolding = com.example.data.local.HoldingEntity(
+            id = 1L, symbol = "AAPL", name = "Apple",
+            assetClass = com.example.domain.model.AssetClass.STOCK.name,
+            quantity = 10.0, unitType = UnitType.SHARES.name,
+            averageCostPerUnit = 100.0, nativeCurrency = "USD",
+            manualPriceOverride = null, accountLabel = "Broker",
+            buyDateMillis = b0 * 1000L, updatedAt = nowMs
+        )
+        val idrCashHolding = com.example.data.local.HoldingEntity(
+            id = 2L, symbol = "CASH-IDR", name = "Indonesian Rupiah",
+            assetClass = com.example.domain.model.AssetClass.CASH.name,
+            quantity = 100_000_000.0, unitType = UnitType.CURRENCY_UNIT.name,
+            averageCostPerUnit = 1.0, nativeCurrency = "IDR",
+            manualPriceOverride = null, accountLabel = "Bank",
+            buyDateMillis = b0 * 1000L, updatedAt = nowMs
+        )
+        val aaplQuote = com.example.data.local.CachedQuoteEntity(
+            symbol = "AAPL", priceNative = 120.0, previousCloseNative = 120.0,
+            currency = "USD", dayChangePercent = 0.0, marketState = "REGULAR",
+            displayName = "Apple", sparklineCsv = "", fetchedAt = nowMs
+        )
+        // AAPL bought at $100 @ 15,000, moves to $120 @ 16,000
+        // Leg 0->1: $100*15000 -> $110*15000 (price on b1) = 1.10
+        // Leg 1->2: $110*15000 -> $120*16000 = 1.20 * (16/15) / 1.10
+        // Total TWR across b0..b2 = (120*16000) / (100*15000) - 1 = 19.2M / 15.0M - 1 = +28.0%
+        val txs = listOf(
+            com.example.data.local.TransactionEntity(
+                id = 1L, holdingId = 1L, symbol = "AAPL", assetName = "Apple",
+                assetClass = com.example.domain.model.AssetClass.STOCK.name,
+                type = com.example.domain.model.TransactionType.BUY.name,
+                quantity = 10.0, unitType = UnitType.SHARES.name,
+                unitPriceNative = 100.0, totalAmountNative = 1_000.0, nativeCurrency = "USD",
+                timestampMillis = b0 * 1000L
+            ),
+            com.example.data.local.TransactionEntity(
+                id = 2L, holdingId = 2L, symbol = "CASH-IDR", assetName = "Indonesian Rupiah",
+                assetClass = com.example.domain.model.AssetClass.CASH.name,
+                type = com.example.domain.model.TransactionType.BUY.name,
+                quantity = 100_000_000.0, unitType = UnitType.CURRENCY_UNIT.name,
+                unitPriceNative = 1.0, totalAmountNative = 100_000_000.0, nativeCurrency = "IDR",
+                timestampMillis = b0 * 1000L
+            )
+        )
+
+        val dashTwr = com.example.data.repository.PortfolioRepository.buildDashboardData(
+            holdingEntities = listOf(aaplHolding, idrCashHolding),
+            quoteEntities = listOf(aaplQuote),
+            fxEntities = fxEntities,
+            transactionEntities = txs,
+            prefs = com.example.data.local.UserPreferences(
+                displayCurrency = com.example.domain.model.SupportedCurrency.IDR,
+                returnCalculationMode = com.example.domain.model.ReturnCalculationMode.TWR
+            ),
+            nowMillis = nowMs,
+            historicalFxRatesPerUsdOverride = historicalFx
+        )
+
+        // Headline P&L = Rp4.2M (Asset = +Rp3.2M, FX = +Rp1.0M), Headline TWR = +28.0%
+        assertEquals(4_200_000.0, dashTwr.totalUnrealizedGainDisplay!!, 0.01)
+        assertEquals(28.0, dashTwr.totalUnrealizedGainPercent!!, 0.01)
+        // Proportional TWR attribution sums strictly to headline 28.0%
+        assertEquals(21.333, dashTwr.totalUnrealizedAssetGainPercent!!, 0.01)
+        assertEquals(6.667, dashTwr.totalUnrealizedFxGainPercent!!, 0.01)
+        assertEquals(
+            dashTwr.totalUnrealizedGainPercent,
+            dashTwr.totalUnrealizedAssetGainPercent + dashTwr.totalUnrealizedFxGainPercent,
+            0.001
+        )
+        assertEquals(
+            com.example.domain.model.ReturnCalculationMode.TWR,
+            dashTwr.effectiveReturnCalculationMode
+        )
+
+        // Movement timeline in TWR mode matches dashboard TWR and yields compounded range/period factors
+        val movementTwr = com.example.data.repository.PortfolioRepository.computeDualMovementTimelines(
+            buckets = listOf(b0, b1, b2),
+            bucketSeconds = daySec,
+            nowMillis = nowMs,
+            transactions = txs.map { it.toDomain() },
+            currentHoldings = listOf(aaplHolding.toDomain(), idrCashHolding.toDomain()),
+            historicalPricesBySymbol = mapOf(
+                "AAPL" to listOf(
+                    com.example.domain.model.HistoricalPoint(b0, 100.0),
+                    com.example.domain.model.HistoricalPoint(b1, 110.0),
+                    com.example.domain.model.HistoricalPoint(b2, 120.0)
+                )
+            ),
+            cachedQuotePriceBySymbol = mapOf("AAPL" to 120.0),
+            effectiveCurrencyBySymbol = mapOf("AAPL" to "USD", "CASH-IDR" to "IDR"),
+            fxRates = rates,
+            displayCurrency = com.example.domain.model.SupportedCurrency.IDR,
+            respectBuyDates = true,
+            returnCalculationMode = com.example.domain.model.ReturnCalculationMode.TWR,
+            historicalFxRatesPerUsd = historicalFx
+        )
+        assertEquals(28.0, movementTwr.latestReturnPercent, 0.05)
+        assertEquals(1.0, movementTwr.pnlTimeline[0].twrFactorAtPoint, 0.001)
+        assertEquals(1.10, movementTwr.pnlTimeline[1].twrFactorAtPoint, 0.001)
+        assertEquals(1.28, movementTwr.pnlTimeline[2].twrFactorAtPoint, 0.001)
+    }
+
+    @Test
+    fun portfolio_twr_zero_pnl_cancellation_guards_attribution_percentages() {
+        val daySec = 86_400L
+        val b0 = 20_000L * daySec
+        val b1 = b0 + daySec
+        val nowMs = b1 * 1000L
+
+        // Asset gained +25% ($100 -> $125), FX dropped -20% (15,000 -> 12,000) => net 1.25 * 0.80 = 1.00 (Total P&L = 0)
+        // Asset P&L = +3,000,000, FX P&L = -3,000,000, Total P&L = 0, Headline TWR = 0%
+        val holding = com.example.data.local.HoldingEntity(
+            id = 1L, symbol = "MSFT", name = "Microsoft",
+            assetClass = com.example.domain.model.AssetClass.STOCK.name,
+            quantity = 10.0, unitType = UnitType.SHARES.name,
+            averageCostPerUnit = 100.0, nativeCurrency = "USD",
+            manualPriceOverride = null, accountLabel = "Broker",
+            buyDateMillis = b0 * 1000L, updatedAt = nowMs
+        )
+        val quote = com.example.data.local.CachedQuoteEntity(
+            symbol = "MSFT", priceNative = 125.0, previousCloseNative = 125.0,
+            currency = "USD", dayChangePercent = 0.0, marketState = "REGULAR",
+            displayName = "Microsoft", sparklineCsv = "", fetchedAt = nowMs
+        )
+        val fxEntities = listOf(
+            com.example.data.local.FxRateEntity("USD", 1.0, "Frankfurter", nowMs),
+            com.example.data.local.FxRateEntity("IDR", 12_000.0, "Frankfurter", nowMs)
+        )
+        val historicalFx = mapOf(
+            "IDR" to listOf(
+                com.example.domain.model.HistoricalPoint(b0, 15_000.0),
+                com.example.domain.model.HistoricalPoint(b1, 12_000.0)
+            )
+        )
+        val txs = listOf(
+            com.example.data.local.TransactionEntity(
+                id = 1L, holdingId = 1L, symbol = "MSFT", assetName = "Microsoft",
+                assetClass = com.example.domain.model.AssetClass.STOCK.name,
+                type = com.example.domain.model.TransactionType.BUY.name,
+                quantity = 10.0, unitType = UnitType.SHARES.name,
+                unitPriceNative = 100.0, totalAmountNative = 1_000.0, nativeCurrency = "USD",
+                timestampMillis = b0 * 1000L
+            )
+        )
+
+        val dashTwr = com.example.data.repository.PortfolioRepository.buildDashboardData(
+            holdingEntities = listOf(holding),
+            quoteEntities = listOf(quote),
+            fxEntities = fxEntities,
+            transactionEntities = txs,
+            prefs = com.example.data.local.UserPreferences(
+                displayCurrency = com.example.domain.model.SupportedCurrency.IDR,
+                returnCalculationMode = com.example.domain.model.ReturnCalculationMode.TWR
+            ),
+            nowMillis = nowMs,
+            historicalFxRatesPerUsdOverride = historicalFx
+        )
+
+        assertEquals(0.0, dashTwr.totalUnrealizedGainDisplay!!, 0.01)
+        assertEquals(0.0, dashTwr.totalUnrealizedGainPercent!!, 0.01)
+        assertTrue(dashTwr.totalUnrealizedAssetGainPercent?.isFinite() != false)
+        assertTrue(dashTwr.totalUnrealizedFxGainPercent?.isFinite() != false)
+        assertEquals(0.0, dashTwr.totalUnrealizedAssetGainPercent!!, 0.01)
+        assertEquals(0.0, dashTwr.totalUnrealizedFxGainPercent!!, 0.01)
+    }
+
+    @Test
+    fun portfolio_twr_multi_cycle_full_exit_and_reentry_matches_movement() {
+        val daySec = 86_400L
+        val b0 = 20_000L * daySec
+        val b1 = b0 + daySec
+        val b2 = b0 + 2 * daySec
+        val b3 = b0 + 3 * daySec
+        val nowMs = b3 * 1000L
+
+        // Cycle 1: b0 buy AAPL 10 @ $100, b1 sell AAPL 10 @ $120 (+20% factor = 1.20)
+        // Gap b1..b2: flat / no open holdings
+        // Cycle 2: b2 buy MSFT 10 @ $200, b3 current price = $250 (+25% factor = 1.25)
+        // Combined compounded TWR = 1.20 * 1.25 - 1 = +50.0%
+        val msftHolding = com.example.data.local.HoldingEntity(
+            id = 2L, symbol = "MSFT", name = "Microsoft",
+            assetClass = com.example.domain.model.AssetClass.STOCK.name,
+            quantity = 10.0, unitType = UnitType.SHARES.name,
+            averageCostPerUnit = 200.0, nativeCurrency = "USD",
+            manualPriceOverride = null, accountLabel = "Broker",
+            buyDateMillis = b2 * 1000L, updatedAt = nowMs
+        )
+        val msftQuote = com.example.data.local.CachedQuoteEntity(
+            symbol = "MSFT", priceNative = 250.0, previousCloseNative = 250.0,
+            currency = "USD", dayChangePercent = 0.0, marketState = "REGULAR",
+            displayName = "Microsoft", sparklineCsv = "", fetchedAt = nowMs
+        )
+        val fxEntities = listOf(com.example.data.local.FxRateEntity("USD", 1.0, "Frankfurter", nowMs))
+        val txs = listOf(
+            com.example.data.local.TransactionEntity(
+                id = 1L, holdingId = 1L, symbol = "AAPL", assetName = "Apple",
+                assetClass = com.example.domain.model.AssetClass.STOCK.name,
+                type = com.example.domain.model.TransactionType.BUY.name,
+                quantity = 10.0, unitType = UnitType.SHARES.name,
+                unitPriceNative = 100.0, totalAmountNative = 1_000.0, nativeCurrency = "USD",
+                timestampMillis = b0 * 1000L
+            ),
+            com.example.data.local.TransactionEntity(
+                id = 2L, holdingId = 1L, symbol = "AAPL", assetName = "Apple",
+                assetClass = com.example.domain.model.AssetClass.STOCK.name,
+                type = com.example.domain.model.TransactionType.SELL.name,
+                quantity = 10.0, unitType = UnitType.SHARES.name,
+                unitPriceNative = 120.0, totalAmountNative = 1_200.0, nativeCurrency = "USD",
+                realizedPnlNative = 200.0, depositedToCash = false, timestampMillis = b1 * 1000L
+            ),
+            com.example.data.local.TransactionEntity(
+                id = 3L, holdingId = 2L, symbol = "MSFT", assetName = "Microsoft",
+                assetClass = com.example.domain.model.AssetClass.STOCK.name,
+                type = com.example.domain.model.TransactionType.BUY.name,
+                quantity = 10.0, unitType = UnitType.SHARES.name,
+                unitPriceNative = 200.0, totalAmountNative = 2_000.0, nativeCurrency = "USD",
+                timestampMillis = b2 * 1000L
+            )
+        )
+
+        val dashTwr = com.example.data.repository.PortfolioRepository.buildDashboardData(
+            holdingEntities = listOf(msftHolding),
+            quoteEntities = listOf(msftQuote),
+            fxEntities = fxEntities,
+            transactionEntities = txs,
+            prefs = com.example.data.local.UserPreferences(
+                displayCurrency = com.example.domain.model.SupportedCurrency.USD,
+                returnCalculationMode = com.example.domain.model.ReturnCalculationMode.TWR
+            ),
+            nowMillis = nowMs
+        )
+        assertEquals(700.0, dashTwr.totalUnrealizedGainDisplay!!, 0.01)
+        assertEquals(50.0, dashTwr.totalUnrealizedGainPercent!!, 0.05)
+
+        val movementTwr = com.example.data.repository.PortfolioRepository.computeDualMovementTimelines(
+            buckets = listOf(b0, b1, b2, b3),
+            bucketSeconds = daySec,
+            nowMillis = nowMs,
+            transactions = txs.map { it.toDomain() },
+            currentHoldings = listOf(msftHolding.toDomain()),
+            historicalPricesBySymbol = mapOf(
+                "AAPL" to listOf(
+                    com.example.domain.model.HistoricalPoint(b0, 100.0),
+                    com.example.domain.model.HistoricalPoint(b1, 120.0)
+                ),
+                "MSFT" to listOf(
+                    com.example.domain.model.HistoricalPoint(b2, 200.0),
+                    com.example.domain.model.HistoricalPoint(b3, 250.0)
+                )
+            ),
+            cachedQuotePriceBySymbol = mapOf("AAPL" to 120.0, "MSFT" to 250.0),
+            effectiveCurrencyBySymbol = mapOf("AAPL" to "USD", "MSFT" to "USD"),
+            fxRates = mapOf("USD" to 1.0),
+            displayCurrency = com.example.domain.model.SupportedCurrency.USD,
+            respectBuyDates = true,
+            returnCalculationMode = com.example.domain.model.ReturnCalculationMode.TWR
+        )
+        assertEquals(50.0, movementTwr.latestReturnPercent, 0.05)
+    }
+
+    @Test
+    fun movement_pnl_display_snapshot_and_backup_resolve_twr_correctly() {
+        val pnlPoints = listOf(
+            com.example.domain.model.PnlTimelinePoint(
+                timestampSec = 100L, totalReturnDisplay = 0.0, unrealizedDisplay = 0.0,
+                realizedDisplay = 0.0, returnPercentAtPoint = 0.0, twrFactorAtPoint = 1.0
+            ),
+            com.example.domain.model.PnlTimelinePoint(
+                timestampSec = 200L, totalReturnDisplay = 100.0, unrealizedDisplay = 100.0,
+                realizedDisplay = 0.0, returnPercentAtPoint = 10.0, twrFactorAtPoint = 1.10
+            ),
+            com.example.domain.model.PnlTimelinePoint(
+                timestampSec = 300L, totalReturnDisplay = 320.0, unrealizedDisplay = 320.0,
+                realizedDisplay = 0.0, returnPercentAtPoint = 32.0, twrFactorAtPoint = 1.32
+            )
+        )
+        val valPoints = listOf(
+            com.example.domain.model.HistoricalPoint(100L, 1_000.0),
+            com.example.domain.model.HistoricalPoint(200L, 2_100.0),
+            com.example.domain.model.HistoricalPoint(300L, 2_320.0)
+        )
+
+        // Range 1..2 compounds from 1.10 -> 1.32 = (1.32 / 1.10 - 1) = +20.0%
+        val rangeSnap = com.example.ui.screens.computePnlDisplaySnapshot(
+            pnlTimeline = pnlPoints,
+            totalTimeline = valPoints,
+            totalScrubIndex = null,
+            totalRange = 1..2,
+            latestTotalReturnDisplay = 320.0,
+            latestUnrealizedPnlDisplay = 320.0,
+            latestRealizedPnlDisplay = 0.0,
+            latestAssetPnlDisplay = 320.0,
+            latestFxPnlDisplay = 0.0,
+            latestReturnPercent = 32.0,
+            coversSinceInception = true,
+            returnCalculationMode = com.example.domain.model.ReturnCalculationMode.TWR
+        )
+        assertEquals(20.0, rangeSnap.returnPercent, 0.01)
+
+        // Point scrub index 1 returns +10.0%
+        val scrubSnap = com.example.ui.screens.computePnlDisplaySnapshot(
+            pnlTimeline = pnlPoints,
+            totalTimeline = valPoints,
+            totalScrubIndex = 1,
+            totalRange = null,
+            latestTotalReturnDisplay = 320.0,
+            latestUnrealizedPnlDisplay = 320.0,
+            latestRealizedPnlDisplay = 0.0,
+            latestAssetPnlDisplay = 320.0,
+            latestFxPnlDisplay = 0.0,
+            latestReturnPercent = 32.0,
+            coversSinceInception = true,
+            returnCalculationMode = com.example.domain.model.ReturnCalculationMode.TWR
+        )
+        assertEquals(10.0, scrubSnap.returnPercent, 0.01)
+
+        // Non-inception period return compounds from 1.00 -> 1.32 = +32.0%
+        val periodSnap = com.example.ui.screens.computePnlDisplaySnapshot(
+            pnlTimeline = pnlPoints,
+            totalTimeline = valPoints,
+            totalScrubIndex = null,
+            totalRange = null,
+            latestTotalReturnDisplay = 320.0,
+            latestUnrealizedPnlDisplay = 320.0,
+            latestRealizedPnlDisplay = 0.0,
+            latestAssetPnlDisplay = 320.0,
+            latestFxPnlDisplay = 0.0,
+            latestReturnPercent = 32.0,
+            coversSinceInception = false,
+            returnCalculationMode = com.example.domain.model.ReturnCalculationMode.TWR
+        )
+        assertEquals(32.0, periodSnap.returnPercent, 0.01)
+
+        // BackupPreferences backward compatibility
+        val legacyCost = com.example.data.backup.BackupPreferences(
+            useMoneyWeightedReturn = false,
+            returnCalculationMode = null
+        )
+        assertEquals(
+            com.example.domain.model.ReturnCalculationMode.COST,
+            legacyCost.resolvedReturnCalculationMode()
+        )
+        val twrBackup = com.example.data.backup.BackupPreferences(
+            useMoneyWeightedReturn = false,
+            returnCalculationMode = "TWR"
+        )
+        assertEquals(
+            com.example.domain.model.ReturnCalculationMode.TWR,
+            twrBackup.resolvedReturnCalculationMode()
+        )
+    }
+
+    @Test
+    fun donut_slice_angles_clamp_tiny_slices_without_negative_sweeps() {
+        val twoSlices = com.example.ui.components.computeDonutSliceAngles(
+            percentages = listOf(99.8, 0.2),
+            gapDegrees = 3.5f
+        )
+        assertEquals(2, twoSlices.size)
+        twoSlices.forEach { (_, baseSweep) ->
+            assertTrue("Expected positive sweep, got $baseSweep", baseSweep > 0f)
+        }
+        assertTrue(
+            "Expected non-overlapping slices: ${twoSlices[0]} vs ${twoSlices[1]}",
+            twoSlices[0].first + twoSlices[0].second <= twoSlices[1].first + 0.001f
+        )
+        assertTrue(
+            "Expected final arc within 360 deg from -90: ${twoSlices[1]}",
+            twoSlices[1].first + twoSlices[1].second <= 270f + 0.001f
+        )
+
+        val threeSlices = com.example.ui.components.computeDonutSliceAngles(
+            percentages = listOf(50.0, 49.9, 0.1),
+            gapDegrees = 3.5f
+        )
+        assertEquals(3, threeSlices.size)
+        threeSlices.forEach { (_, baseSweep) ->
+            assertTrue("Expected positive sweep, got $baseSweep", baseSweep > 0f)
+        }
+        for (i in 0 until threeSlices.lastIndex) {
+            assertTrue(
+                "Expected slice $i not to overlap slice ${i + 1}",
+                threeSlices[i].first + threeSlices[i].second <= threeSlices[i + 1].first + 0.001f
+            )
+        }
+        assertTrue(threeSlices.last().first + threeSlices.last().second <= 270f + 0.001f)
+
+        val singleSlice = com.example.ui.components.computeDonutSliceAngles(
+            percentages = listOf(100.0),
+            gapDegrees = 3.5f
+        )
+        assertEquals(1, singleSlice.size)
+        assertEquals(-90f, singleSlice.first().first, 0.01f)
+        assertEquals(360f, singleSlice.first().second, 0.01f)
+    }
+
+    @Test
+    fun proportional_twr_breakdown_sums_to_headline_twr() {
+        val (assetPct, fxPct) = PortfolioRepository.computeProportionalTwrBreakdown(
+            headlineTwrPct = 24.0,
+            totalPnl = 1_200.0,
+            assetPnl = 900.0,
+            fxPnl = 300.0
+        )
+        assertNotNull(assetPct)
+        assertNotNull(fxPct)
+        assertEquals(18.0, assetPct!!, 0.001)
+        assertEquals(6.0, fxPct!!, 0.001)
+        assertEquals(24.0, assetPct + fxPct, 0.001)
+
+        val (zeroAssetPct, zeroFxPct) = PortfolioRepository.computeProportionalTwrBreakdown(
+            headlineTwrPct = 10.0,
+            totalPnl = 0.0,
+            assetPnl = 100.0,
+            fxPnl = -100.0
+        )
+        assertNull(zeroAssetPct)
+        assertNull(zeroFxPct)
     }
 }

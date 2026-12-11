@@ -204,6 +204,16 @@ object CurrencyFormatter {
             (cleanSym.contains("GOLD") && cleanSym.contains("IDR"))
     }
 
+    fun requiresTroyOzToGramsConversion(
+        assetClass: AssetClass,
+        unitType: UnitType,
+        symbol: String? = null,
+        quoteCurrency: String? = null
+    ): Boolean {
+        if (assetClass != AssetClass.COMMODITY || unitType != UnitType.GRAMS) return false
+        return !isPerGramCommoditySymbol(symbol) && !quoteCurrency.equals("IDR", ignoreCase = true)
+    }
+
     fun unitQuotePerEnteredUnit(
         assetClass: AssetClass,
         unitType: UnitType,
@@ -211,10 +221,7 @@ object CurrencyFormatter {
         symbol: String? = null,
         quoteCurrency: String? = null
     ): Double {
-        if (assetClass == AssetClass.COMMODITY && unitType == UnitType.GRAMS) {
-            if (isPerGramCommoditySymbol(symbol) || quoteCurrency.equals("IDR", ignoreCase = true)) {
-                return marketQuoteNative
-            }
+        if (requiresTroyOzToGramsConversion(assetClass, unitType, symbol, quoteCurrency)) {
             return marketQuoteNative / GRAMS_PER_TROY_OZ
         }
         return marketQuoteNative

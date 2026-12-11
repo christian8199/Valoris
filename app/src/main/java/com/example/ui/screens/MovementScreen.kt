@@ -27,12 +27,14 @@ import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CurrencyExchange
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -49,9 +51,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.domain.model.ChartTimeframe
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -60,6 +64,7 @@ import com.example.domain.model.MovementGraphMode
 import com.example.domain.model.PnlTimelinePoint
 import com.example.domain.model.PortfolioDashboardData
 import com.example.domain.model.PortfolioMovementData
+import com.example.domain.model.ReturnCalculationMode
 import com.example.ui.components.InteractiveTotalMovementChart
 import com.example.ui.components.MultiAssetComparisonChart
 import com.example.ui.components.comparisonPalette
@@ -82,7 +87,8 @@ fun MovementScreen(
     onAddHoldingClick: () -> Unit,
     onChartGestureActiveChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
-    isRefreshing: Boolean = false
+    isRefreshing: Boolean = false,
+    onOpenSettings: () -> Unit = {}
 ) {
     val wealthColors = LocalWealthColors.current
     val palette = comparisonPalette(isSystemInDarkTheme())
@@ -150,11 +156,30 @@ fun MovementScreen(
                     )
                 }
 
-                IconButton(
-                    onClick = onRefreshMovement,
-                    modifier = Modifier.testTag("movement_refresh_button")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Icon(Icons.Filled.Refresh, contentDescription = "Refresh movement charts")
+                    IconButton(
+                        onClick = onRefreshMovement,
+                        modifier = Modifier
+                            .testTag("movement_refresh_button")
+                            .minimumInteractiveComponentSize()
+                    ) {
+                        Icon(Icons.Filled.Refresh, contentDescription = "Refresh movement charts")
+                    }
+                    IconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier
+                            .testTag("open_settings_button")
+                            .minimumInteractiveComponentSize()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Settings,
+                            contentDescription = stringResource(R.string.cd_settings),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }
@@ -207,10 +232,20 @@ fun MovementScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     ChartTimeframe.entries.forEach { tf ->
+                        val isSelected = movement.timeframe == tf
                         FilterChip(
-                            selected = movement.timeframe == tf,
+                            selected = isSelected,
                             onClick = { onSelectTimeframe(tf) },
                             label = { Text(tf.label) },
+                            leadingIcon = if (isSelected) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Filled.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            } else null,
                             modifier = Modifier.testTag("movement_tf_${tf.label}")
                         )
                     }
@@ -426,7 +461,7 @@ fun MovementScreen(
                                 }
                             }
 
-                            if (!movement.respectBuyDates) {
+                            if (!movement.respectBuyDates || isRanging) {
                                 Spacer(modifier = Modifier.width(10.dp))
 
                                 Surface(
@@ -489,7 +524,8 @@ fun MovementScreen(
                             latestAssetPnlDisplay = movement.latestAssetPnlDisplay,
                             latestFxPnlDisplay = movement.latestFxPnlDisplay,
                             latestReturnPercent = movement.latestReturnPercent,
-                            coversSinceInception = movement.coversSinceInception
+                            coversSinceInception = movement.coversSinceInception,
+                            returnCalculationMode = movement.effectiveReturnCalculationMode
                         )
                         val isRanging = pnlSnapshot.isRanging
                         val isScrubbing = pnlSnapshot.isScrubbing
@@ -506,7 +542,12 @@ fun MovementScreen(
                         val realVal = pnlSnapshot.realizedDisplay
                         val assetPnlVal = pnlSnapshot.assetPnlDisplay
                         val fxPnlVal = pnlSnapshot.fxPnlDisplay
-                        val hasFxAttribution = kotlin.math.abs(fxPnlVal) > 0.005 ||
+                        val isPureAsset = movement.ignoreFxChangesInGraph || dashboard.ignoreFxChangesInGraph
+                        val hasForeignHoldings = dashboard.valuedHoldings.any {
+                            !it.holding.nativeCurrency.equals(dashboard.displayCurrency.code, ignoreCase = true)
+                        } || dashboard.totalUnrealizedFxGainDisplay != null
+                        val hasFxAttribution = (!isPureAsset && hasForeignHoldings) ||
+                            kotlin.math.abs(fxPnlVal) > 0.005 ||
                             kotlin.math.abs(movement.latestFxPnlDisplay) > 0.005 ||
                             movement.pnlTimeline.any { kotlin.math.abs(it.fxPnlDisplay) > 0.005 }
                         val isPositive = pnlVal >= 0.0
@@ -611,8 +652,7 @@ fun MovementScreen(
                                             isRanging -> "Range Return"
                                             isScrubbing -> "Point Return"
                                             pnlSnapshot.isPeriodChange -> "Period Return"
-                                            movement.useMoneyWeightedReturn -> "MWR Return"
-                                            else -> "Cost Return"
+                                            else -> "${movement.effectiveReturnCalculationMode.label} Return"
                                         },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = lineColor,
@@ -1081,14 +1121,21 @@ internal fun computePnlDisplaySnapshot(
     latestAssetPnlDisplay: Double,
     latestFxPnlDisplay: Double,
     latestReturnPercent: Double,
-    coversSinceInception: Boolean = false
+    coversSinceInception: Boolean = false,
+    returnCalculationMode: ReturnCalculationMode = ReturnCalculationMode.MWR
 ): PnlDisplaySnapshot {
     val rangeStartPnl = totalRange?.let { pnlTimeline.getOrNull(it.first) }
     val rangeEndPnl = totalRange?.let { pnlTimeline.getOrNull(it.last) }
     if (rangeStartPnl != null && rangeEndPnl != null && totalRange != null) {
         val pnl = rangeEndPnl.totalReturnDisplay - rangeStartPnl.totalReturnDisplay
-        val baseVal = totalTimeline.getOrNull(totalRange.first)?.value ?: 0.0
-        val pct = if (baseVal > 0.0) (pnl / baseVal) * 100.0 else 0.0
+        val pct = if (returnCalculationMode == ReturnCalculationMode.TWR) {
+            if (rangeStartPnl.twrFactorAtPoint > 1e-8) {
+                ((rangeEndPnl.twrFactorAtPoint / rangeStartPnl.twrFactorAtPoint) - 1.0) * 100.0
+            } else 0.0
+        } else {
+            val baseVal = totalTimeline.getOrNull(totalRange.first)?.value ?: 0.0
+            if (baseVal > 0.0) (pnl / baseVal) * 100.0 else 0.0
+        }
         return PnlDisplaySnapshot(
             pnlDisplay = pnl,
             unrealizedDisplay = rangeEndPnl.unrealizedDisplay - rangeStartPnl.unrealizedDisplay,
@@ -1105,9 +1152,13 @@ internal fun computePnlDisplaySnapshot(
 
     val scrubPnl = totalScrubIndex?.let { pnlTimeline.getOrNull(it) }
     if (scrubPnl != null && totalScrubIndex != null) {
-        val pct = scrubPnl.returnPercentAtPoint ?: run {
-            val baseVal = totalTimeline.getOrNull(totalScrubIndex)?.value ?: 0.0
-            if (baseVal > 0.0) (scrubPnl.totalReturnDisplay / baseVal) * 100.0 else latestReturnPercent
+        val pct = if (returnCalculationMode == ReturnCalculationMode.TWR) {
+            scrubPnl.returnPercentAtPoint ?: ((scrubPnl.twrFactorAtPoint - 1.0) * 100.0)
+        } else {
+            scrubPnl.returnPercentAtPoint ?: run {
+                val baseVal = totalTimeline.getOrNull(totalScrubIndex)?.value ?: 0.0
+                if (baseVal > 0.0) (scrubPnl.totalReturnDisplay / baseVal) * 100.0 else latestReturnPercent
+            }
         }
         return PnlDisplaySnapshot(
             pnlDisplay = scrubPnl.totalReturnDisplay,
@@ -1142,10 +1193,16 @@ internal fun computePnlDisplaySnapshot(
     val lastPnl = pnlTimeline.lastOrNull()
     return if (firstPnl != null && lastPnl != null) {
         val pnl = lastPnl.totalReturnDisplay - firstPnl.totalReturnDisplay
-        val startBaseVal = totalTimeline.firstOrNull { it.value > 0.0 }?.value
-            ?: totalTimeline.firstOrNull()?.value
-            ?: 0.0
-        val periodPct = if (startBaseVal > 0.0) (pnl / startBaseVal) * 100.0 else 0.0
+        val periodPct = if (returnCalculationMode == ReturnCalculationMode.TWR) {
+            if (firstPnl.twrFactorAtPoint > 1e-8) {
+                ((lastPnl.twrFactorAtPoint / firstPnl.twrFactorAtPoint) - 1.0) * 100.0
+            } else 0.0
+        } else {
+            val startBaseVal = totalTimeline.firstOrNull { it.value > 0.0 }?.value
+                ?: totalTimeline.firstOrNull()?.value
+                ?: 0.0
+            if (startBaseVal > 0.0) (pnl / startBaseVal) * 100.0 else 0.0
+        }
         PnlDisplaySnapshot(
             pnlDisplay = pnl,
             unrealizedDisplay = lastPnl.unrealizedDisplay - firstPnl.unrealizedDisplay,

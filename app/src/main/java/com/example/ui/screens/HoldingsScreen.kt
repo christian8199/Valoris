@@ -20,8 +20,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -33,6 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -42,8 +45,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.domain.model.AssetClass
 import com.example.domain.model.PortfolioDashboardData
 import com.example.domain.model.SortOption
@@ -67,7 +72,8 @@ fun HoldingsScreen(
     onAddHoldingClick: () -> Unit,
     modifier: Modifier = Modifier,
     isRefreshing: Boolean = false,
-    onRefresh: () -> Unit = {}
+    onRefresh: () -> Unit = {},
+    onOpenSettings: () -> Unit = {}
 ) {
     var showSortMenu by remember { mutableStateOf(false) }
     val filteredTotal = remember(filteredHoldings) {
@@ -122,33 +128,51 @@ fun HoldingsScreen(
                     )
                 }
 
-                Box {
-                    FilterChip(
-                        selected = false,
-                        onClick = { showSortMenu = true },
-                        label = { Text(sortOption.label) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Sort,
-                                contentDescription = "Sort holdings",
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
-                        modifier = Modifier.testTag("sort_holdings_chip")
-                    )
-                    DropdownMenu(
-                        expanded = showSortMenu,
-                        onDismissRequest = { showSortMenu = false }
-                    ) {
-                        SortOption.entries.forEach { option ->
-                            DropdownMenuItem(
-                                text = { Text(option.label) },
-                                onClick = {
-                                    onSortSelect(option)
-                                    showSortMenu = false
-                                }
-                            )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Box {
+                        FilterChip(
+                            selected = false,
+                            onClick = { showSortMenu = true },
+                            label = { Text(sortOption.label) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Sort,
+                                    contentDescription = "Sort holdings",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            modifier = Modifier.testTag("sort_holdings_chip")
+                        )
+                        DropdownMenu(
+                            expanded = showSortMenu,
+                            onDismissRequest = { showSortMenu = false }
+                        ) {
+                            SortOption.entries.forEach { option ->
+                                DropdownMenuItem(
+                                    text = { Text(option.label) },
+                                    onClick = {
+                                        onSortSelect(option)
+                                        showSortMenu = false
+                                    }
+                                )
+                            }
                         }
+                    }
+
+                    IconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier
+                            .testTag("open_settings_button")
+                            .minimumInteractiveComponentSize()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Settings,
+                            contentDescription = stringResource(R.string.cd_settings),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
@@ -184,17 +208,25 @@ fun HoldingsScreen(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                val allSelected = selectedFilter == null
                 FilterChip(
-                    selected = selectedFilter == null,
+                    selected = allSelected,
                     onClick = { onFilterSelect(null) },
                     label = { Text("All") },
+                    leadingIcon = if (allSelected) {
+                        { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                    } else null,
                     modifier = Modifier.testTag("filter_all")
                 )
                 AssetClass.entries.forEach { assetClass ->
+                    val selected = selectedFilter == assetClass
                     FilterChip(
-                        selected = selectedFilter == assetClass,
-                        onClick = { onFilterSelect(if (selectedFilter == assetClass) null else assetClass) },
+                        selected = selected,
+                        onClick = { onFilterSelect(if (selected) null else assetClass) },
                         label = { Text(assetClass.displayName) },
+                        leadingIcon = if (selected) {
+                            { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                        } else null,
                         modifier = Modifier.testTag("filter_${assetClass.name.lowercase()}")
                     )
                 }
@@ -264,6 +296,7 @@ fun HoldingsScreen(
                             isBalanceHidden = dashboard.isBalanceHidden,
                             useCompactNumbers = dashboard.useCompactNumbers,
                             showPnlOnCards = dashboard.showPnlOnCards,
+                            returnCalculationMode = dashboard.effectiveReturnCalculationMode,
                             onClick = handleClick
                         )
                     }

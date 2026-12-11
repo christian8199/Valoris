@@ -411,7 +411,8 @@ fun ValorisApp(
                                         onHoldingClick = viewModel::openHoldingDetail,
                                         onAddHoldingClick = openAddHolding,
                                         isRefreshing = isRefreshing,
-                                        onRefresh = refreshMarketExplicit
+                                        onRefresh = refreshMarketExplicit,
+                                        onOpenSettings = openSettings
                                     )
                                 }
 
@@ -433,7 +434,8 @@ fun ValorisApp(
                                             }
                                             isChartGestureActive = active
                                         },
-                                        isRefreshing = isRefreshing
+                                        isRefreshing = isRefreshing,
+                                        onOpenSettings = openSettings
                                     )
                                 }
 
@@ -449,7 +451,8 @@ fun ValorisApp(
                                         onFilterSelect = viewModel::setHistoryFilter,
                                         onSearchQueryChange = viewModel::setHistorySearchQuery,
                                         onDeleteTransaction = viewModel::deleteTransaction,
-                                        onAddHoldingClick = openAddHolding
+                                        onAddHoldingClick = openAddHolding,
+                                        onOpenSettings = openSettings
                                     )
                                 }
 
@@ -465,7 +468,8 @@ fun ValorisApp(
                                         onConvertCurrency = { from, to, amt, rate, date ->
                                             viewModel.convertCurrency(from, to, amt, rate, date)
                                         },
-                                        historicalFxRatesPerUsd = historicalFxRatesPerUsd
+                                        historicalFxRatesPerUsd = historicalFxRatesPerUsd,
+                                        onOpenSettings = openSettings
                                     )
                                 }
 
@@ -483,7 +487,7 @@ fun ValorisApp(
                                         onSelectDisplayCurrency = viewModel::setDisplayCurrency,
                                         onToggleCompactNumbers = viewModel::setUseCompactNumbers,
                                         onToggleShowPnlOnCards = viewModel::setShowPnlOnCards,
-                                        onToggleMoneyWeightedReturn = viewModel::setUseMoneyWeightedReturn,
+                                        onSelectReturnCalculationMode = viewModel::setReturnCalculationMode,
                                         onToggleExtendedHoursPrice = viewModel::setShowExtendedHoursPrice,
                                         onSelectOverviewGraphMode = viewModel::setOverviewGraphMode,
                                         onSelectDefaultChartTimeframe = viewModel::setDefaultChartTimeframe,
@@ -516,7 +520,7 @@ fun ValorisApp(
                                         detailState = dState,
                                         displayCurrency = readyState.dashboard.displayCurrency,
                                         isBalanceHidden = readyState.dashboard.isBalanceHidden,
-                                        useMoneyWeightedReturn = readyState.dashboard.useMoneyWeightedReturn,
+                                        returnCalculationMode = readyState.dashboard.effectiveReturnCalculationMode,
                                         chartTimezoneMode = readyState.dashboard.chartTimezoneMode,
                                         onTimeframeSelect = { tf ->
                                             viewModel.selectDetailTimeframe(target, tf)
@@ -578,9 +582,15 @@ fun ValorisApp(
                                 val target = readyState.dashboard.valuedHoldings
                                     .firstOrNull { it.holding.id == targetId }
                                 if (target != null) {
+                                    val historicalFxRatesPerUsd by viewModel.historicalFxRatesPerUsd.collectAsStateWithLifecycle()
+                                    val liveRatesPerUsd = remember(readyState.dashboard) {
+                                        CurrencyFormatter.buildRatesPerUsdMap(readyState.dashboard)
+                                    }
                                     SellHoldingSheet(
                                         target = target,
                                         displayCurrency = readyState.dashboard.displayCurrency,
+                                        liveRatesPerUsd = liveRatesPerUsd,
+                                        historicalFxRatesPerUsd = historicalFxRatesPerUsd,
                                         onConfirmSell = { sellQty, sellPrice, depositToCash, sellDateMillis ->
                                             viewModel.sellFromHolding(
                                                 holdingId = target.holding.id,

@@ -55,6 +55,7 @@ import com.example.domain.model.ChartTimeframe
 import com.example.domain.model.ChartTimezoneMode
 import com.example.domain.model.ExtendedSessionBadgeType
 import com.example.domain.model.MarketStatus
+import com.example.domain.model.ReturnCalculationMode
 import com.example.domain.model.SupportedCurrency
 import com.example.domain.model.ValuedHolding
 import com.example.ui.components.AssetClassPill
@@ -77,6 +78,7 @@ fun HoldingDetailSheet(
     displayCurrency: SupportedCurrency,
     isBalanceHidden: Boolean,
     useMoneyWeightedReturn: Boolean = true,
+    returnCalculationMode: ReturnCalculationMode = if (useMoneyWeightedReturn) ReturnCalculationMode.MWR else ReturnCalculationMode.COST,
     chartTimezoneMode: ChartTimezoneMode = ChartTimezoneMode.DEVICE_TIME,
     onTimeframeSelect: (ChartTimeframe) -> Unit,
     onAddBuyClick: () -> Unit,
@@ -544,8 +546,13 @@ fun HoldingDetailSheet(
                             )
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        val effectiveReturnMode = if (returnCalculationMode == ReturnCalculationMode.MWR && !useMoneyWeightedReturn) {
+                            ReturnCalculationMode.COST
+                        } else {
+                            returnCalculationMode
+                        }
                         DetailMetricRow(
-                            label = if (isCash) "Total FX P&L" else "Unrealized P&L (${if (useMoneyWeightedReturn) "MWR" else "Cost"})",
+                            label = if (isCash) "Total FX P&L (${effectiveReturnMode.label})" else "Unrealized P&L (${effectiveReturnMode.label})",
                             value = "${
                                 CurrencyFormatter.formatAmount(
                                     gain,
@@ -752,7 +759,7 @@ fun HoldingDetailSheet(
                         .testTag("detail_sell_button"),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = wealthColors.loss,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
+                        contentColor = wealthColors.onLoss
                     )
                 ) {
                     Icon(Icons.Filled.RemoveShoppingCart, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -799,7 +806,7 @@ fun HoldingDetailSheet(
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
             title = { Text("Remove ${item.holding.symbol}?") },
-            text = { Text("This holding will be removed from your local Valoris portfolio.") },
+            text = { Text("Remove ${item.holding.symbol} from current holdings? Historical realized P&L from any past sales will still be preserved.") },
             confirmButton = {
                 TextButton(
                     onClick = {
