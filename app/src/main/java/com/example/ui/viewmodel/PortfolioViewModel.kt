@@ -846,14 +846,16 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
     fun saveHolding(
         holding: Holding,
         deductFromCash: Boolean = false,
-        customFxRateToDisplay: Double? = null
+        customFxRateToDisplay: Double? = null,
+        clearCustomFx: Boolean = false
     ) {
         viewModelScope.launch {
             try {
                 repository.saveHolding(
                     holding = holding,
                     deductFromCash = deductFromCash,
-                    customFxRateToDisplay = customFxRateToDisplay
+                    customFxRateToDisplay = customFxRateToDisplay,
+                    clearCustomFx = clearCustomFx
                 )
                 _snackbarEvents.emit("Saved ${holding.symbol.uppercase()}")
             } catch (e: CancellationException) {

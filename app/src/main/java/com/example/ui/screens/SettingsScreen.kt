@@ -458,9 +458,9 @@ fun SettingsScreen(
                         )
                         Text(
                             text = when (activeReturnMode) {
-                                ReturnCalculationMode.MWR -> "Money-Weighted (MWR %): Profit relative to total invested capital & cash flow timing."
+                                ReturnCalculationMode.MWR -> "Money-Weighted (MWR %): Profit relative to current holdings invested capital."
                                 ReturnCalculationMode.TWR -> "Time-Weighted (TWR %): Compounded strategy return across sub-periods, removing deposit & withdrawal distortion."
-                                ReturnCalculationMode.COST -> "Cost Basis (%): Total profit relative to open & realized cost basis."
+                                ReturnCalculationMode.COST -> "Cost Basis (%): Total profit relative to current holdings cost basis."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant

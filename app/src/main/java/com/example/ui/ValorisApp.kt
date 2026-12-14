@@ -626,11 +626,12 @@ fun ValorisApp(
                                         editingHolding = null
                                         addBuyTargetHoldingId = owned.holding.id
                                     },
-                                    onSave = { holding, deductFromCash, customFx ->
+                                    onSave = { holding, deductFromCash, customFx, clearCustomFx ->
                                         viewModel.saveHolding(
                                             holding = holding,
                                             deductFromCash = deductFromCash,
-                                            customFxRateToDisplay = customFx
+                                            customFxRateToDisplay = customFx,
+                                            clearCustomFx = clearCustomFx
                                         )
                                         showAddEditSheet = false
                                         editingHolding = null

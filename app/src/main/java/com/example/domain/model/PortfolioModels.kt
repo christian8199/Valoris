@@ -368,7 +368,10 @@ data class PnlTimelinePoint(
     val realizedDisplay: Double,
     val assetPnlDisplay: Double = 0.0,
     val fxPnlDisplay: Double = 0.0,
+    val realizedAssetPnlDisplay: Double = 0.0,
+    val realizedFxPnlDisplay: Double = 0.0,
     val twrFactorAtPoint: Double = 1.0,
+    val periodTwrIndexAtPoint: Double = twrFactorAtPoint,
     val bucketFactor: Double = 1.0,
     val returnPercentAtPoint: Double? = null
 )

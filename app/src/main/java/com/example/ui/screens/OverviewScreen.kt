@@ -379,12 +379,21 @@ fun OverviewScreen(
                             }
 
                             val activeReturnMode = dashboard.effectiveReturnCalculationMode
+                            val (heroTwrPct, isWindowScopedTwr) = remember(
+                                activeReturnMode,
+                                movement.isLoading,
+                                movement.coversSinceInception,
+                                movement.latestReturnPercent,
+                                movement.pnlTimeline,
+                                dashboard.totalUnrealizedGainPercent
+                            ) {
+                                resolveOverviewHeroTwrPercent(dashboard, movement)
+                            }
                             val useLiveTwrHeadline = activeReturnMode == ReturnCalculationMode.TWR &&
                                 !movement.isLoading &&
-                                movement.coversSinceInception &&
-                                (movement.pnlTimeline.isNotEmpty() || movement.totalTimeline.isNotEmpty())
-                            val headlineGainPct = if (useLiveTwrHeadline) {
-                                movement.latestReturnPercent
+                                movement.pnlTimeline.isNotEmpty()
+                            val headlineGainPct = if (activeReturnMode == ReturnCalculationMode.TWR) {
+                                heroTwrPct
                             } else {
                                 dashboard.totalUnrealizedGainPercent
                             }
@@ -406,7 +415,11 @@ fun OverviewScreen(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         Text(
-                                            text = "P&L · ${activeReturnMode.label}",
+                                            text = if (isWindowScopedTwr) {
+                                                "P&L · ${activeReturnMode.label} · ${movement.timeframe.label}"
+                                            } else {
+                                                "P&L · ${activeReturnMode.label}"
+                                            },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = wealthColors.onHeroCardMuted,
                                             maxLines = 1,
@@ -828,8 +841,8 @@ fun OverviewScreen(
                                 Text(
                                     text = when {
                                         !isOverviewReturnMode -> "Total Asset Movement"
-                                        movement.coversSinceInception -> "Total Profit & Loss (Since Inception)"
-                                        else -> "Profit & Loss Changes (${movement.timeframe.label})"
+                                        movement.coversSinceInception -> "Current Total Profit & Loss"
+                                        else -> "Range Profit & Loss Change (${movement.timeframe.label})"
                                     },
                                     style = MaterialTheme.typography.titleLarge,
                                     color = MaterialTheme.colorScheme.onSurface,
@@ -840,8 +853,8 @@ fun OverviewScreen(
                                 val periodLabel = remember(
                                     isOverviewReturnMode,
                                     effectiveReturnMode,
-                                    movement.totalTimeline.size,
-                                    movement.pnlTimeline.size,
+                                    movement.totalTimeline,
+                                    movement.pnlTimeline,
                                     movement.timeframe,
                                     movement.respectBuyDates,
                                     movement.coversSinceInception,
@@ -866,14 +879,13 @@ fun OverviewScreen(
                                             )
                                             "$amountTxt (${CurrencyFormatter.formatPercent(movement.latestReturnPercent)})"
                                         } else if (!movement.coversSinceInception && movement.pnlTimeline.size >= 2) {
-                                            val firstPoint = movement.pnlTimeline.firstOrNull()
-                                            val lastPoint = movement.pnlTimeline.lastOrNull()
-                                            val firstPnl = firstPoint?.totalReturnDisplay ?: 0.0
-                                            val lastPnl = lastPoint?.totalReturnDisplay ?: 0.0
-                                            val pnlWindow = lastPnl - firstPnl
+                                            val firstPoint = movement.pnlTimeline.first()
+                                            val lastPoint = movement.pnlTimeline.last()
+                                            val pnlWindow = (lastPoint.unrealizedDisplay - firstPoint.unrealizedDisplay) +
+                                                (lastPoint.realizedDisplay - firstPoint.realizedDisplay)
                                             val windowReturnPct = if (effectiveReturnMode == com.example.domain.model.ReturnCalculationMode.TWR) {
-                                                val startFactor = firstPoint?.twrFactorAtPoint ?: 1.0
-                                                val endFactor = lastPoint?.twrFactorAtPoint ?: 1.0
+                                                val startFactor = firstPoint.periodTwrIndexAtPoint
+                                                val endFactor = lastPoint.periodTwrIndexAtPoint
                                                 if (startFactor > 1e-8) {
                                                     ((endFactor / startFactor) - 1.0) * 100.0
                                                 } else 0.0
@@ -889,7 +901,7 @@ fun OverviewScreen(
                                                 isHidden = dashboard.isBalanceHidden,
                                                 showSign = true
                                             )
-                                            "$amountTxt (${CurrencyFormatter.formatPercent(windowReturnPct)}) · Period change"
+                                            "$amountTxt (${CurrencyFormatter.formatPercent(windowReturnPct)}) · Range change"
                                         } else {
                                             val gain = dashboard.totalUnrealizedGainDisplay
                                             if (gain != null) {
@@ -901,7 +913,7 @@ fun OverviewScreen(
                                                 )
                                                 "$amountTxt (${CurrencyFormatter.formatPercent(dashboard.totalUnrealizedGainPercent ?: 0.0)})"
                                             } else {
-                                                "Unrealized + Realized P&L"
+                                                "Current Total P&L"
                                             }
                                         }
                                     } else if (movement.totalTimeline.size >= 2) {
@@ -917,7 +929,8 @@ fun OverviewScreen(
                                 val fxModeSuffix = if (movement.ignoreFxChangesInGraph || dashboard.ignoreFxChangesInGraph) {
                                     " · Fixed FX"
                                 } else ""
-                                val showInceptionDate = (movement.isClampedToInception || (isOverviewReturnMode && movement.coversSinceInception)) &&
+                                val showInceptionDate = movement.isClampedToInception &&
+                                    !isOverviewReturnMode &&
                                     movement.inceptionMillis != null
                                 val inceptionSuffix = if (showInceptionDate && movement.inceptionMillis != null) {
                                     " · Since ${CurrencyFormatter.formatDate(movement.inceptionMillis)}"
@@ -1260,4 +1273,30 @@ private fun CustomAllocationLegendColumn(
             }
         }
     }
+}
+
+internal fun resolveOverviewHeroTwrPercent(
+    dashboard: PortfolioDashboardData,
+    movement: PortfolioMovementData
+): Pair<Double?, Boolean> {
+    if (dashboard.effectiveReturnCalculationMode != ReturnCalculationMode.TWR ||
+        movement.isLoading ||
+        movement.pnlTimeline.isEmpty()
+    ) {
+        return dashboard.totalUnrealizedGainPercent to false
+    }
+    if (movement.coversSinceInception) {
+        return movement.latestReturnPercent to false
+    }
+    if (movement.pnlTimeline.size >= 2) {
+        val first = movement.pnlTimeline.first()
+        val last = movement.pnlTimeline.last()
+        val windowPct = if (first.periodTwrIndexAtPoint > 1e-8) {
+            ((last.periodTwrIndexAtPoint / first.periodTwrIndexAtPoint) - 1.0) * 100.0
+        } else {
+            0.0
+        }
+        return windowPct to true
+    }
+    return movement.latestReturnPercent to false
 }

@@ -423,24 +423,25 @@ class PortfolioMathTest {
         assertEquals(2900.0, resCost.totalTimeline[3].value, 0.01)
         assertEquals(1500.0, resCost.totalTimeline[4].value, 0.01)
 
-        // Total Profit & Loss (Unrealized + Realized):
+        // Current Total Profit & Loss (current open holdings unrealized only):
         // b0: 0
-        // b1: unreal=100, real=0 -> 100
-        // b2: unreal=400, real=0 -> 400
-        // b3: unreal=(1400-1100)=300, real=400 -> 700
-        // b4: unreal=0, real=900 -> 900
+        // b1: unreal=100, real=0 -> current=100
+        // b2: unreal=400, real=0 -> current=400
+        // b3: unreal=(1400-1100)=300, real=400 -> current=300
+        // b4: unreal=0, real=900 -> current=0 (all sold)
         assertEquals(0.0, resCost.pnlTimeline[0].totalReturnDisplay, 0.01)
         assertEquals(100.0, resCost.pnlTimeline[1].totalReturnDisplay, 0.01)
         assertEquals(400.0, resCost.pnlTimeline[2].totalReturnDisplay, 0.01)
         assertEquals(300.0, resCost.pnlTimeline[3].unrealizedDisplay, 0.01)
         assertEquals(400.0, resCost.pnlTimeline[3].realizedDisplay, 0.01)
-        assertEquals(700.0, resCost.pnlTimeline[3].totalReturnDisplay, 0.01)
+        assertEquals(300.0, resCost.pnlTimeline[3].totalReturnDisplay, 0.01)
+        assertEquals((300.0 / 1100.0) * 100.0, resCost.pnlTimeline[3].returnPercentAtPoint!!, 0.01)
         assertEquals(0.0, resCost.pnlTimeline[4].unrealizedDisplay, 0.01)
         assertEquals(900.0, resCost.pnlTimeline[4].realizedDisplay, 0.01)
-        assertEquals(900.0, resCost.pnlTimeline[4].totalReturnDisplay, 0.01)
-        assertEquals((900.0 / 2200.0) * 100.0, resCost.latestReturnPercent, 0.01)
+        assertEquals(0.0, resCost.pnlTimeline[4].totalReturnDisplay, 0.01)
+        assertEquals(0.0, resCost.latestReturnPercent, 0.01)
 
-        // Default TWR mode preserves dollar P&L amounts while computing TWR %
+        // Default MWR/TWR modes also report current unrealized P&L only (0 after full exit)
         val resTwr = com.example.data.repository.PortfolioRepository.computeDualMovementTimelines(
             buckets = buckets,
             bucketSeconds = daySec,
@@ -455,8 +456,8 @@ class PortfolioMathTest {
             respectBuyDates = true,
             useMoneyWeightedReturn = true
         )
-        assertEquals(900.0, resTwr.latestTotalReturnDisplay, 0.01)
-        assertEquals((900.0 / 2200.0) * 100.0, resTwr.latestReturnPercent, 0.01)
+        assertEquals(0.0, resTwr.latestTotalReturnDisplay, 0.01)
+        assertEquals(0.0, resTwr.latestReturnPercent, 0.01)
 
         val subTwr = (resTwr.pnlTimeline[3].twrFactorAtPoint / resTwr.pnlTimeline[1].twrFactorAtPoint - 1.0) * 100.0
         val expectedSubTwr = ((resTwr.pnlTimeline[3].twrFactorAtPoint / resTwr.pnlTimeline[1].twrFactorAtPoint - 1.0) * 100.0)
@@ -1450,14 +1451,14 @@ class PortfolioMathTest {
         assertEquals(1_600_000.0, result.pnlTimeline[1].assetPnlDisplay, 0.01)
         assertEquals(450_000.0, result.pnlTimeline[1].fxPnlDisplay, 0.01)
 
-        // b2: sold 5 @ $120 @ Rp16,000 = Rp9,600,000 vs cost Rp7,500,000 => realized +Rp2,100,000 (Asset Rp1,600,000 + FX Rp500,000)
-        //     remaining 5 @ $120 @ Rp16,000 = Rp9,600,000 vs cost Rp7,500,000 => unrealized +Rp2,100,000 (Asset Rp1,600,000 + FX Rp500,000)
-        //     total = Rp4,200,000 (Asset Rp3,200,000 + FX Rp1,000,000)
+        // b2: sold 5 @ $120 @ Rp16,000 => realized +Rp2,100,000 (recorded in Trade History / latestRealizedPnlDisplay)
+        //     remaining 5 @ $120 @ Rp16,000 = Rp9,600,000 vs cost Rp7,500,000 => current unrealized +Rp2,100,000 (Asset Rp1,600,000 + FX Rp500,000)
+        //     Current Total P&L excludes realized sells and matches remaining 5 shares = Rp2,100,000 (Asset Rp1,600,000 + FX Rp500,000)
         assertEquals(2_100_000.0, result.latestRealizedPnlDisplay, 0.01)
         assertEquals(2_100_000.0, result.latestUnrealizedPnlDisplay, 0.01)
-        assertEquals(4_200_000.0, result.latestTotalReturnDisplay, 0.01)
-        assertEquals(3_200_000.0, result.latestAssetPnlDisplay, 0.01)
-        assertEquals(1_000_000.0, result.latestFxPnlDisplay, 0.01)
+        assertEquals(2_100_000.0, result.latestTotalReturnDisplay, 0.01)
+        assertEquals(1_600_000.0, result.latestAssetPnlDisplay, 0.01)
+        assertEquals(500_000.0, result.latestFxPnlDisplay, 0.01)
 
         result.pnlTimeline.forEach { pt ->
             assertEquals(pt.totalReturnDisplay, pt.assetPnlDisplay + pt.fxPnlDisplay, 0.01)
@@ -3172,7 +3173,7 @@ class PortfolioMathTest {
     }
 
     @Test
-    fun overview_hero_combines_realized_and_unrealized_while_holdings_stay_unrealized_only() {
+    fun overview_hero_tracks_current_unrealized_only_matching_open_holdings() {
         val daySec = 86_400L
         val b0 = 20_000L * daySec
         val b2 = b0 + 2 * daySec
@@ -3271,16 +3272,16 @@ class PortfolioMathTest {
             historicalFxRatesPerUsdOverride = historicalFx
         )
 
-        // Hero card reflects Total P&L = Unrealized (Rp2.1M) + Realized (Rp2.1M) = Rp4.2M
+        // Hero card reflects current open holdings only = Rp2.1M (excluding Rp2.1M realized sell)
         for (dash in listOf(dashMwr, dashCost)) {
-            assertEquals(4_200_000.0, dash.totalUnrealizedGainDisplay!!, 0.01)
-            assertEquals(3_200_000.0, dash.totalUnrealizedAssetGainDisplay!!, 0.01)
-            assertEquals(1_000_000.0, dash.totalUnrealizedFxGainDisplay!!, 0.01)
+            assertEquals(2_100_000.0, dash.totalUnrealizedGainDisplay!!, 0.01)
+            assertEquals(1_600_000.0, dash.totalUnrealizedAssetGainDisplay!!, 0.01)
+            assertEquals(500_000.0, dash.totalUnrealizedFxGainDisplay!!, 0.01)
             assertEquals(28.0, dash.totalUnrealizedGainPercent!!, 0.01)
             assertEquals(21.333, dash.totalUnrealizedAssetGainPercent!!, 0.01)
             assertEquals(6.667, dash.totalUnrealizedFxGainPercent!!, 0.01)
 
-            // Individual holding card stays unrealized-only for the remaining 5 shares
+            // Individual holding card matches for the remaining 5 shares
             val card = dash.valuedHoldings.single()
             assertEquals(2_100_000.0, card.unrealizedGainDisplay!!, 0.01)
             assertEquals(1_600_000.0, card.unrealizedAssetGainDisplay!!, 0.01)
@@ -3289,14 +3290,14 @@ class PortfolioMathTest {
     }
 
     @Test
-    fun overview_hero_preserves_realized_pnl_after_full_exit_and_settled_cash_proceeds() {
+    fun overview_hero_excludes_realized_pnl_after_full_exit_and_tracks_only_open_cash_fx() {
         val daySec = 86_400L
         val b0 = 20_000L * daySec
         val b1 = b0 + daySec
         val b2 = b0 + 2 * daySec
         val nowMs = b2 * 1000L
 
-        // Case 1: Full exit in USD (no holdings left) still shows lifetime realized P&L +400 (+40%)
+        // Case 1: Full exit in USD (no open holdings left) omits headline P&L
         val usdExitTxs = listOf(
             com.example.data.local.TransactionEntity(
                 id = 1L,
@@ -3341,8 +3342,8 @@ class PortfolioMathTest {
                 ),
                 nowMillis = nowMs
             )
-            assertEquals(400.0, usdDash.totalUnrealizedGainDisplay!!, 0.01)
-            assertEquals(40.0, usdDash.totalUnrealizedGainPercent!!, 0.01)
+            assertEquals(null, usdDash.totalUnrealizedGainDisplay)
+            assertEquals(null, usdDash.totalUnrealizedGainPercent)
             assertEquals(null, usdDash.totalUnrealizedAssetGainDisplay)
             assertEquals(null, usdDash.totalUnrealizedFxGainDisplay)
         }
@@ -3406,9 +3407,8 @@ class PortfolioMathTest {
             com.example.data.local.FxRateEntity("USD", 1.0, "Frankfurter", nowMs)
         )
 
-        // AAPL realized = 24M - 15M = +9M (Asset = $500 * 16,500 = 8.25M, FX = 0.75M)
-        // CASH-USD unrealized FX = $1,500 * (16,500 - 16,000) = +0.75M
-        // Combined Total = +9.75M (Asset = 8.25M, FX = 1.50M) over Rp15M external capital = +65%
+        // AAPL realized gain is excluded; only open CASH-USD FX unrealized gain remains:
+        // CASH-USD unrealized FX = $1,500 * (16,500 - 16,000) = +Rp750,000 over Rp24M settled basis = +3.125%
         for (useMwr in listOf(true, false)) {
             val dash = com.example.data.repository.PortfolioRepository.buildDashboardData(
                 holdingEntities = listOf(cashUsdHolding),
@@ -3422,14 +3422,14 @@ class PortfolioMathTest {
                 nowMillis = nowMs,
                 historicalFxRatesPerUsdOverride = historicalFx
             )
-            assertEquals(9_750_000.0, dash.totalUnrealizedGainDisplay!!, 0.01)
-            assertEquals(8_250_000.0, dash.totalUnrealizedAssetGainDisplay!!, 0.01)
-            assertEquals(1_500_000.0, dash.totalUnrealizedFxGainDisplay!!, 0.01)
-            assertEquals(65.0, dash.totalUnrealizedGainPercent!!, 0.01)
-            assertEquals(55.0, dash.totalUnrealizedAssetGainPercent!!, 0.01)
-            assertEquals(10.0, dash.totalUnrealizedFxGainPercent!!, 0.01)
+            assertEquals(750_000.0, dash.totalUnrealizedGainDisplay!!, 0.01)
+            assertEquals(0.0, dash.totalUnrealizedAssetGainDisplay!!, 0.01)
+            assertEquals(750_000.0, dash.totalUnrealizedFxGainDisplay!!, 0.01)
+            assertEquals(3.125, dash.totalUnrealizedGainPercent!!, 0.01)
+            assertEquals(0.0, dash.totalUnrealizedAssetGainPercent!!, 0.01)
+            assertEquals(3.125, dash.totalUnrealizedFxGainPercent!!, 0.01)
 
-            // Reconciles cleanly with Movement Since Inception
+            // Reconciles cleanly with Movement Current Total Profit & Loss
             val movement = com.example.data.repository.PortfolioRepository.computeDualMovementTimelines(
                 buckets = listOf(b0, b1, b2),
                 bucketSeconds = daySec,
@@ -3773,10 +3773,9 @@ class PortfolioMathTest {
         val b3 = b0 + 3 * daySec
         val nowMs = b3 * 1000L
 
-        // Cycle 1: b0 buy AAPL 10 @ $100, b1 sell AAPL 10 @ $120 (+20% factor = 1.20)
+        // Cycle 1: b0 buy AAPL 10 @ $100, b1 sell AAPL 10 @ $120 (full exit resets TWR to 1.0)
         // Gap b1..b2: flat / no open holdings
-        // Cycle 2: b2 buy MSFT 10 @ $200, b3 current price = $250 (+25% factor = 1.25)
-        // Combined compounded TWR = 1.20 * 1.25 - 1 = +50.0%
+        // Cycle 2: b2 buy MSFT 10 @ $200, b3 current price = $250 (+25% current TWR, +$500 current P&L)
         val msftHolding = com.example.data.local.HoldingEntity(
             id = 2L, symbol = "MSFT", name = "Microsoft",
             assetClass = com.example.domain.model.AssetClass.STOCK.name,
@@ -3829,8 +3828,8 @@ class PortfolioMathTest {
             ),
             nowMillis = nowMs
         )
-        assertEquals(700.0, dashTwr.totalUnrealizedGainDisplay!!, 0.01)
-        assertEquals(50.0, dashTwr.totalUnrealizedGainPercent!!, 0.05)
+        assertEquals(500.0, dashTwr.totalUnrealizedGainDisplay!!, 0.01)
+        assertEquals(25.0, dashTwr.totalUnrealizedGainPercent!!, 0.05)
 
         val movementTwr = com.example.data.repository.PortfolioRepository.computeDualMovementTimelines(
             buckets = listOf(b0, b1, b2, b3),
@@ -3855,7 +3854,8 @@ class PortfolioMathTest {
             respectBuyDates = true,
             returnCalculationMode = com.example.domain.model.ReturnCalculationMode.TWR
         )
-        assertEquals(50.0, movementTwr.latestReturnPercent, 0.05)
+        assertEquals(500.0, movementTwr.latestTotalReturnDisplay, 0.01)
+        assertEquals(25.0, movementTwr.latestReturnPercent, 0.05)
     }
 
     @Test
@@ -4016,5 +4016,394 @@ class PortfolioMathTest {
         )
         assertNull(zeroAssetPct)
         assertNull(zeroFxPct)
+    }
+
+    @Test
+    fun portfolio_mwr_matches_holding_open_cycle_and_differs_from_cost_on_partial_sell() {
+        val daySec = 86_400L
+        val b0 = 20_000L * daySec
+        val b1 = b0 + daySec
+        val b2 = b0 + 2 * daySec
+        val nowMs = b2 * 1000L
+
+        // Buy 10 @ $100 ($1,000), sell 5 @ $150 ($750 proceeds, $500 cost sold), current price drops to $100:
+        // Open holding: 5 @ $100 cost, current value $500 -> unrealized = $0 (COST % = 0%)
+        // Open-cycle MWR %: (500 + 750 - 1000) / 1000 = +25.0%
+        val holding = com.example.data.local.HoldingEntity(
+            id = 1L,
+            symbol = "AAPL",
+            name = "Apple",
+            assetClass = com.example.domain.model.AssetClass.STOCK.name,
+            quantity = 5.0,
+            unitType = UnitType.SHARES.name,
+            averageCostPerUnit = 100.0,
+            nativeCurrency = "USD",
+            manualPriceOverride = null,
+            accountLabel = "Broker",
+            buyDateMillis = b0 * 1000L,
+            updatedAt = nowMs
+        )
+        val quote = com.example.data.local.CachedQuoteEntity(
+            symbol = "AAPL",
+            priceNative = 100.0,
+            previousCloseNative = 100.0,
+            currency = "USD",
+            dayChangePercent = 0.0,
+            marketState = "REGULAR",
+            displayName = "Apple",
+            sparklineCsv = "",
+            fetchedAt = nowMs
+        )
+        val fxEntities = listOf(com.example.data.local.FxRateEntity("USD", 1.0, "Frankfurter", nowMs))
+        val txs = listOf(
+            com.example.data.local.TransactionEntity(
+                id = 1L, holdingId = 1L, symbol = "AAPL", assetName = "Apple",
+                assetClass = com.example.domain.model.AssetClass.STOCK.name,
+                type = com.example.domain.model.TransactionType.BUY.name,
+                quantity = 10.0, unitType = UnitType.SHARES.name,
+                unitPriceNative = 100.0, totalAmountNative = 1_000.0, nativeCurrency = "USD",
+                timestampMillis = b0 * 1000L
+            ),
+            com.example.data.local.TransactionEntity(
+                id = 2L, holdingId = 1L, symbol = "AAPL", assetName = "Apple",
+                assetClass = com.example.domain.model.AssetClass.STOCK.name,
+                type = com.example.domain.model.TransactionType.SELL.name,
+                quantity = 5.0, unitType = UnitType.SHARES.name,
+                unitPriceNative = 150.0, totalAmountNative = 750.0, nativeCurrency = "USD",
+                realizedPnlNative = 250.0, timestampMillis = b1 * 1000L
+            )
+        )
+
+        val dashCost = PortfolioRepository.buildDashboardData(
+            holdingEntities = listOf(holding),
+            quoteEntities = listOf(quote),
+            fxEntities = fxEntities,
+            transactionEntities = txs,
+            prefs = com.example.data.local.UserPreferences(
+                displayCurrency = com.example.domain.model.SupportedCurrency.USD,
+                returnCalculationMode = com.example.domain.model.ReturnCalculationMode.COST
+            ),
+            nowMillis = nowMs
+        )
+        assertEquals(0.0, dashCost.totalUnrealizedGainPercent!!, 0.01)
+
+        val dashMwr = PortfolioRepository.buildDashboardData(
+            holdingEntities = listOf(holding),
+            quoteEntities = listOf(quote),
+            fxEntities = fxEntities,
+            transactionEntities = txs,
+            prefs = com.example.data.local.UserPreferences(
+                displayCurrency = com.example.domain.model.SupportedCurrency.USD,
+                returnCalculationMode = com.example.domain.model.ReturnCalculationMode.MWR
+            ),
+            nowMillis = nowMs
+        )
+        assertEquals(25.0, dashMwr.totalUnrealizedGainPercent!!, 0.01)
+        assertEquals(25.0, dashMwr.valuedHoldings.first().unrealizedGainPercent!!, 0.01)
+
+        val movementMwr = PortfolioRepository.computeDualMovementTimelines(
+            buckets = listOf(b0, b1, b2),
+            bucketSeconds = daySec,
+            nowMillis = nowMs,
+            transactions = txs.map { it.toDomain() },
+            currentHoldings = listOf(holding.toDomain()),
+            historicalPricesBySymbol = mapOf(
+                "AAPL" to listOf(
+                    com.example.domain.model.HistoricalPoint(b0, 100.0),
+                    com.example.domain.model.HistoricalPoint(b1, 150.0),
+                    com.example.domain.model.HistoricalPoint(b2, 100.0)
+                )
+            ),
+            cachedQuotePriceBySymbol = mapOf("AAPL" to 100.0),
+            effectiveCurrencyBySymbol = mapOf("AAPL" to "USD"),
+            fxRates = mapOf("USD" to 1.0),
+            displayCurrency = com.example.domain.model.SupportedCurrency.USD,
+            respectBuyDates = true,
+            returnCalculationMode = com.example.domain.model.ReturnCalculationMode.MWR
+        )
+        assertEquals(25.0, movementMwr.latestReturnPercent, 0.05)
+    }
+
+    @Test
+    fun period_twr_index_compounds_accurately_across_full_exit_resets() {
+        val daySec = 86_400L
+        val b0 = 20_000L * daySec
+        val b1 = b0 + daySec
+        val b2 = b0 + 2 * daySec
+        val b3 = b0 + 3 * daySec
+        val nowMs = b3 * 1000L
+
+        // Cycle 1: b0 buy AAPL 10 @ $100, b1 full exit @ $200 (+100%, twrFactor resets to 1.0)
+        // Cycle 2: b2 buy MSFT 10 @ $200, b3 price $250 (+25% in cycle 2)
+        // True compounded return across b0..b3 = 2.0 * 1.25 - 1 = +150.0%
+        val msft = com.example.data.local.HoldingEntity(
+            id = 2L, symbol = "MSFT", name = "Microsoft",
+            assetClass = com.example.domain.model.AssetClass.STOCK.name,
+            quantity = 10.0, unitType = UnitType.SHARES.name,
+            averageCostPerUnit = 200.0, nativeCurrency = "USD",
+            manualPriceOverride = null, accountLabel = "Broker",
+            buyDateMillis = b2 * 1000L, updatedAt = nowMs
+        )
+        val txs = listOf(
+            com.example.domain.model.AssetTransaction(
+                id = 1L, holdingId = 1L, symbol = "AAPL", assetName = "Apple",
+                assetClass = com.example.domain.model.AssetClass.STOCK,
+                type = com.example.domain.model.TransactionType.BUY,
+                quantity = 10.0, unitType = UnitType.SHARES, unitPriceNative = 100.0,
+                totalAmountNative = 1_000.0, nativeCurrency = "USD", timestampMillis = b0 * 1000L
+            ),
+            com.example.domain.model.AssetTransaction(
+                id = 2L, holdingId = 1L, symbol = "AAPL", assetName = "Apple",
+                assetClass = com.example.domain.model.AssetClass.STOCK,
+                type = com.example.domain.model.TransactionType.SELL,
+                quantity = 10.0, unitType = UnitType.SHARES, unitPriceNative = 200.0,
+                totalAmountNative = 2_000.0, nativeCurrency = "USD", realizedPnlNative = 1_000.0,
+                timestampMillis = b1 * 1000L
+            ),
+            com.example.domain.model.AssetTransaction(
+                id = 3L, holdingId = 2L, symbol = "MSFT", assetName = "Microsoft",
+                assetClass = com.example.domain.model.AssetClass.STOCK,
+                type = com.example.domain.model.TransactionType.BUY,
+                quantity = 10.0, unitType = UnitType.SHARES, unitPriceNative = 200.0,
+                totalAmountNative = 2_000.0, nativeCurrency = "USD", timestampMillis = b2 * 1000L
+            )
+        )
+
+        val movementTwr = PortfolioRepository.computeDualMovementTimelines(
+            buckets = listOf(b0, b1, b2, b3),
+            bucketSeconds = daySec,
+            nowMillis = nowMs,
+            transactions = txs,
+            currentHoldings = listOf(msft.toDomain()),
+            historicalPricesBySymbol = mapOf(
+                "AAPL" to listOf(
+                    com.example.domain.model.HistoricalPoint(b0, 100.0),
+                    com.example.domain.model.HistoricalPoint(b1, 200.0)
+                ),
+                "MSFT" to listOf(
+                    com.example.domain.model.HistoricalPoint(b2, 200.0),
+                    com.example.domain.model.HistoricalPoint(b3, 250.0)
+                )
+            ),
+            cachedQuotePriceBySymbol = mapOf("AAPL" to 200.0, "MSFT" to 250.0),
+            effectiveCurrencyBySymbol = mapOf("AAPL" to "USD", "MSFT" to "USD"),
+            fxRates = mapOf("USD" to 1.0),
+            displayCurrency = com.example.domain.model.SupportedCurrency.USD,
+            respectBuyDates = true,
+            returnCalculationMode = com.example.domain.model.ReturnCalculationMode.TWR
+        )
+
+        val fullSpanSnap = com.example.ui.screens.computePnlDisplaySnapshot(
+            pnlTimeline = movementTwr.pnlTimeline,
+            totalTimeline = movementTwr.totalTimeline,
+            totalScrubIndex = null,
+            totalRange = 0..3,
+            latestTotalReturnDisplay = movementTwr.latestTotalReturnDisplay,
+            latestUnrealizedPnlDisplay = movementTwr.latestUnrealizedPnlDisplay,
+            latestRealizedPnlDisplay = movementTwr.latestRealizedPnlDisplay,
+            latestAssetPnlDisplay = movementTwr.latestAssetPnlDisplay,
+            latestFxPnlDisplay = movementTwr.latestFxPnlDisplay,
+            latestReturnPercent = movementTwr.latestReturnPercent,
+            coversSinceInception = false,
+            returnCalculationMode = com.example.domain.model.ReturnCalculationMode.TWR
+        )
+        assertEquals(150.0, fullSpanSnap.returnPercent, 0.2)
+
+        val cycle2Snap = com.example.ui.screens.computePnlDisplaySnapshot(
+            pnlTimeline = movementTwr.pnlTimeline,
+            totalTimeline = movementTwr.totalTimeline,
+            totalScrubIndex = null,
+            totalRange = 2..3,
+            latestTotalReturnDisplay = movementTwr.latestTotalReturnDisplay,
+            latestUnrealizedPnlDisplay = movementTwr.latestUnrealizedPnlDisplay,
+            latestRealizedPnlDisplay = movementTwr.latestRealizedPnlDisplay,
+            latestAssetPnlDisplay = movementTwr.latestAssetPnlDisplay,
+            latestFxPnlDisplay = movementTwr.latestFxPnlDisplay,
+            latestReturnPercent = movementTwr.latestReturnPercent,
+            coversSinceInception = false,
+            returnCalculationMode = com.example.domain.model.ReturnCalculationMode.TWR
+        )
+        assertEquals(25.0, cycle2Snap.returnPercent, 0.2)
+    }
+
+    @Test
+    fun range_pnl_change_includes_realized_gains_and_handles_zero_start_range() {
+        val pnlPoints = listOf(
+            com.example.domain.model.PnlTimelinePoint(
+                timestampSec = 100L, totalReturnDisplay = 0.0, unrealizedDisplay = 0.0,
+                realizedDisplay = 0.0, assetPnlDisplay = 0.0, realizedAssetPnlDisplay = 0.0,
+                fxPnlDisplay = 0.0, realizedFxPnlDisplay = 0.0
+            ),
+            com.example.domain.model.PnlTimelinePoint(
+                timestampSec = 200L, totalReturnDisplay = 500.0, unrealizedDisplay = 500.0,
+                realizedDisplay = 0.0, assetPnlDisplay = 400.0, realizedAssetPnlDisplay = 0.0,
+                fxPnlDisplay = 100.0, realizedFxPnlDisplay = 0.0
+            ),
+            // Partial sell books +250 realized (200 asset + 50 fx) -> unrealized drops 500 -> 250
+            com.example.domain.model.PnlTimelinePoint(
+                timestampSec = 300L, totalReturnDisplay = 250.0, unrealizedDisplay = 250.0,
+                realizedDisplay = 250.0, assetPnlDisplay = 200.0, realizedAssetPnlDisplay = 200.0,
+                fxPnlDisplay = 50.0, realizedFxPnlDisplay = 50.0
+            )
+        )
+        val valPoints = listOf(
+            com.example.domain.model.HistoricalPoint(100L, 0.0),
+            com.example.domain.model.HistoricalPoint(200L, 1_500.0),
+            com.example.domain.model.HistoricalPoint(300L, 750.0)
+        )
+
+        // Range 1..2 across partial sell should show 0 net change (not -250 drop)
+        val sellRangeSnap = com.example.ui.screens.computePnlDisplaySnapshot(
+            pnlTimeline = pnlPoints,
+            totalTimeline = valPoints,
+            totalScrubIndex = null,
+            totalRange = 1..2,
+            latestTotalReturnDisplay = 250.0,
+            latestUnrealizedPnlDisplay = 250.0,
+            latestRealizedPnlDisplay = 250.0,
+            latestAssetPnlDisplay = 200.0,
+            latestFxPnlDisplay = 50.0,
+            latestReturnPercent = 25.0,
+            coversSinceInception = false,
+            returnCalculationMode = com.example.domain.model.ReturnCalculationMode.COST
+        )
+        assertEquals(0.0, sellRangeSnap.pnlDisplay, 0.01)
+        assertEquals(0.0, sellRangeSnap.assetPnlDisplay, 0.01)
+        assertEquals(0.0, sellRangeSnap.fxPnlDisplay, 0.01)
+
+        // Range 0..2 starts on $0 pre-buy bucket: should find 1_500.0 capital base and report +500 / 1500 = +33.33%
+        val zeroStartSnap = com.example.ui.screens.computePnlDisplaySnapshot(
+            pnlTimeline = pnlPoints,
+            totalTimeline = valPoints,
+            totalScrubIndex = null,
+            totalRange = 0..2,
+            latestTotalReturnDisplay = 250.0,
+            latestUnrealizedPnlDisplay = 250.0,
+            latestRealizedPnlDisplay = 250.0,
+            latestAssetPnlDisplay = 200.0,
+            latestFxPnlDisplay = 50.0,
+            latestReturnPercent = 25.0,
+            coversSinceInception = false,
+            returnCalculationMode = com.example.domain.model.ReturnCalculationMode.MWR
+        )
+        assertEquals(500.0, zeroStartSnap.pnlDisplay, 0.01)
+        assertEquals(400.0, zeroStartSnap.assetPnlDisplay, 0.01)
+        assertEquals(100.0, zeroStartSnap.fxPnlDisplay, 0.01)
+        assertEquals(33.333, zeroStartSnap.returnPercent, 0.05)
+    }
+
+    @Test
+    fun overview_hero_twr_matches_active_timeframe_window() {
+        val dash = PortfolioRepository.buildDashboardData(
+            holdingEntities = emptyList(),
+            quoteEntities = emptyList(),
+            fxEntities = emptyList(),
+            transactionEntities = emptyList(),
+            prefs = com.example.data.local.UserPreferences(
+                displayCurrency = com.example.domain.model.SupportedCurrency.USD,
+                returnCalculationMode = com.example.domain.model.ReturnCalculationMode.TWR
+            )
+        ).copy(totalUnrealizedGainPercent = 40.0)
+
+        val windowMovement = com.example.domain.model.PortfolioMovementData(
+            timeframe = com.example.domain.model.ChartTimeframe.MONTH,
+            returnCalculationMode = com.example.domain.model.ReturnCalculationMode.TWR,
+            coversSinceInception = false,
+            latestReturnPercent = 40.0,
+            pnlTimeline = listOf(
+                com.example.domain.model.PnlTimelinePoint(
+                    timestampSec = 100L, totalReturnDisplay = 100.0, unrealizedDisplay = 100.0,
+                    realizedDisplay = 0.0, twrFactorAtPoint = 1.10, periodTwrIndexAtPoint = 1.10
+                ),
+                com.example.domain.model.PnlTimelinePoint(
+                    timestampSec = 200L, totalReturnDisplay = 210.0, unrealizedDisplay = 210.0,
+                    realizedDisplay = 0.0, twrFactorAtPoint = 1.21, periodTwrIndexAtPoint = 1.21
+                )
+            )
+        )
+        val (windowPct, isScoped) = com.example.ui.screens.resolveOverviewHeroTwrPercent(dash, windowMovement)
+        assertEquals(10.0, windowPct!!, 0.01)
+        assertTrue(isScoped)
+
+        val inceptionMovement = windowMovement.copy(
+            timeframe = com.example.domain.model.ChartTimeframe.ALL,
+            coversSinceInception = true,
+            latestReturnPercent = 21.0
+        )
+        val (allPct, isAllScoped) = com.example.ui.screens.resolveOverviewHeroTwrPercent(dash, inceptionMovement)
+        assertEquals(21.0, allPct!!, 0.01)
+        assertEquals(false, isAllScoped)
+    }
+
+    @Test
+    fun editing_holding_preserves_fx_cost_basis_and_reconciles_multilot_history() {
+        val existingSingle = com.example.data.local.TransactionEntity(
+            id = 1L,
+            holdingId = 10L,
+            symbol = "AAPL",
+            assetName = "Apple",
+            assetClass = "STOCK",
+            type = "BUY",
+            quantity = 10.0,
+            unitType = "SHARES",
+            unitPriceNative = 100.0,
+            totalAmountNative = 1_000.0,
+            nativeCurrency = "USD",
+            counterCurrency = "IDR",
+            counterAmount = 16_000_000.0,
+            timestampMillis = 1_000_000L
+        )
+
+        // Preserves original IDR FX cost basis even when edited while viewing in SGD (no custom FX entered)
+        val (keptCur, keptAmt) = PortfolioRepository.resolveEditedSingleBuyCounter(
+            single = existingSingle,
+            updatedTotalAmt = 1_500.0,
+            updatedNativeCurrency = "USD",
+            displayCode = "SGD",
+            validCustomFx = null,
+            clearCustomFx = false
+        )
+        assertEquals("IDR", keptCur)
+        assertEquals(24_000_000.0, keptAmt!!, 0.01)
+
+        // Clears when user explicitly selected Auto
+        val (clearedCur, clearedAmt) = PortfolioRepository.resolveEditedSingleBuyCounter(
+            single = existingSingle,
+            updatedTotalAmt = 1_000.0,
+            updatedNativeCurrency = "USD",
+            displayCode = "IDR",
+            validCustomFx = null,
+            clearCustomFx = true
+        )
+        assertNull(clearedCur)
+        assertNull(clearedAmt)
+
+        // Multi-lot cost & buy date edit reconciles underlying BUY transactions proportionally
+        val lot1 = existingSingle.copy(id = 1L, quantity = 10.0, unitPriceNative = 100.0, totalAmountNative = 1_000.0, counterAmount = 15_000_000.0, timestampMillis = 1_000_000L)
+        val lot2 = existingSingle.copy(id = 2L, quantity = 10.0, unitPriceNative = 200.0, totalAmountNative = 2_000.0, counterAmount = 32_000_000.0, timestampMillis = 2_000_000L)
+        val updatedHolding = com.example.domain.model.Holding(
+            id = 10L,
+            symbol = "AAPL",
+            name = "Apple Inc.",
+            assetClass = com.example.domain.model.AssetClass.STOCK,
+            quantity = 20.0,
+            unitType = UnitType.SHARES,
+            averageCostPerUnit = 180.0, // +20% over original 150.0 avg
+            nativeCurrency = "USD",
+            buyDateMillis = 500_000L,
+            updatedAt = 3_000_000L
+        )
+        val reconciled = PortfolioRepository.reconcileMultiLotTransactionsForEdit(
+            existingTxs = listOf(lot1, lot2),
+            updatedHolding = updatedHolding,
+            previousBuyDateMillis = 1_000_000L,
+            isCash = false
+        )
+        assertEquals(2, reconciled.size)
+        val replayed = PortfolioRepository.replayHoldingFromTransactions(reconciled, isCash = false)
+        assertEquals(180.0, replayed.averageCostPerUnit!!, 0.01)
+        assertEquals(500_000L, replayed.buyDateMillis)
+        assertEquals(18_000_000.0, reconciled[0].counterAmount!!, 0.01)
+        assertEquals(38_400_000.0, reconciled[1].counterAmount!!, 0.01)
     }
 }

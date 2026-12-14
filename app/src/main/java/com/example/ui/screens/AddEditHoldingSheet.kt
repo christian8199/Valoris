@@ -77,7 +77,7 @@ fun AddEditHoldingSheet(
     isSearchingSymbol: Boolean,
     onSearchSymbolChange: (String) -> Unit,
     onAddBuyToExisting: (ValuedHolding) -> Unit,
-    onSave: (Holding, Boolean, Double?) -> Unit,
+    onSave: (Holding, Boolean, Double?, Boolean) -> Unit,
     onDismiss: () -> Unit,
     displayCurrency: SupportedCurrency = SupportedCurrency.IDR,
     liveRatesPerUsd: Map<String, Double> = emptyMap(),
@@ -149,6 +149,9 @@ fun AddEditHoldingSheet(
                 ""
             }
         )
+    }
+    var userClearedCustomFx by remember(existingHolding, displayCurrency, initialCustomFxRateToDisplay) {
+        mutableStateOf(false)
     }
     var showDatePicker by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
@@ -670,6 +673,7 @@ fun AddEditHoldingSheet(
                     onValueChange = { input ->
                         if (input.isEmpty() || input.matches(CurrencyFormatter.DECIMAL_INPUT_REGEX)) {
                             customFxText = input
+                            userClearedCustomFx = input.isBlank() && initialCustomFxRateToDisplay != null
                         }
                     },
                     label = { Text("Buy FX Rate (1 ${quotePair.baseCurrency} = ? ${quotePair.quoteCurrency}, opt)") },
@@ -678,7 +682,10 @@ fun AddEditHoldingSheet(
                     },
                     trailingIcon = if (customFxText.isNotEmpty()) {
                         {
-                            TextButton(onClick = { customFxText = "" }) {
+                            TextButton(onClick = {
+                                customFxText = ""
+                                userClearedCustomFx = initialCustomFxRateToDisplay != null
+                            }) {
                                 Text("Auto")
                             }
                         }
@@ -784,7 +791,8 @@ fun AddEditHoldingSheet(
                                     buyDateMillis = buyDateMillis
                                 ),
                                 deductFromCash,
-                                resolvedCustomFxToDisplay
+                                resolvedCustomFxToDisplay,
+                                isEditing && userClearedCustomFx && resolvedCustomFxToDisplay == null
                             )
                         }
                     }
