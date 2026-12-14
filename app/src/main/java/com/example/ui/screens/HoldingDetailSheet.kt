@@ -23,10 +23,12 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.RemoveShoppingCart
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -85,7 +87,8 @@ fun HoldingDetailSheet(
     onSellClick: () -> Unit,
     onEditClick: () -> Unit,
     onDeleteConfirm: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onConvertCashClick: (() -> Unit)? = null
 ) {
     BackHandler(onBack = onDismiss)
 
@@ -765,6 +768,20 @@ fun HoldingDetailSheet(
                     Icon(Icons.Filled.RemoveShoppingCart, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Sell")
+                }
+            }
+
+            if (item.holding.assetClass == AssetClass.CASH && onConvertCashClick != null) {
+                FilledTonalButton(
+                    onClick = onConvertCashClick,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("detail_convert_cash_button")
+                ) {
+                    Icon(Icons.Filled.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Convert to Another Currency")
                 }
             }
 

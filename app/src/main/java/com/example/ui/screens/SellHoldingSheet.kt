@@ -420,21 +420,31 @@ fun SellHoldingSheet(
                         }
 
                         sellOutcome.realizedGainNative?.let { gainNative ->
-                            val buyFx = target.avgBuyFxRateToDisplay ?: target.fxRateToDisplay
+                            val isCarriedToForeignCash = isForeign && depositToCash
+                            val buyFx = target.avgBuyFxRateToDisplay ?: sellFxToDisplay
                             val avgCost = holding.averageCostPerUnit ?: 0.0
                             val clampedSell = sellQty.coerceIn(0.0, holding.quantity)
                             val costSoldDisplay = clampedSell * avgCost * buyFx
-                            val assetGainDisplay = gainNative * target.fxRateToDisplay
-                            val totalGainDisplay = if (isForeign && costSoldDisplay > 0.0) {
-                                proceedsDisplay - costSoldDisplay
-                            } else {
-                                assetGainDisplay
+                            val assetGainDisplay = gainNative * sellFxToDisplay
+                            val totalGainDisplay = when {
+                                isCarriedToForeignCash -> assetGainDisplay
+                                isForeign && costSoldDisplay > 0.0 -> proceedsDisplay - costSoldDisplay
+                                else -> assetGainDisplay
                             }
-                            val fxGainDisplay = totalGainDisplay - assetGainDisplay
-                            val totalGainPct = if (isForeign && costSoldDisplay > 0.0) {
-                                (totalGainDisplay / costSoldDisplay) * 100.0
+                            val fxGainDisplay = if (isCarriedToForeignCash) {
+                                0.0
                             } else {
-                                sellOutcome.realizedGainPercent ?: 0.0
+                                totalGainDisplay - assetGainDisplay
+                            }
+                            val carriedFxDisplay = if (isCarriedToForeignCash && costSoldDisplay > 0.0) {
+                                (proceedsDisplay - costSoldDisplay) - assetGainDisplay
+                            } else {
+                                0.0
+                            }
+                            val totalGainPct = when {
+                                isCarriedToForeignCash -> sellOutcome.realizedGainPercent ?: 0.0
+                                isForeign && costSoldDisplay > 0.0 -> (totalGainDisplay / costSoldDisplay) * 100.0
+                                else -> sellOutcome.realizedGainPercent ?: 0.0
                             }
                             val isGain = totalGainDisplay >= 0.0
                             val gainColor = if (isGain) wealthColors.gain else wealthColors.loss
@@ -457,7 +467,53 @@ fun SellHoldingSheet(
                                     color = gainColor
                                 )
                             }
-                            if (isForeign && kotlin.math.abs(fxGainDisplay) > 0.005) {
+                            if (isCarriedToForeignCash) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "  ├ Asset Price",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = CurrencyFormatter.formatAmount(
+                                            assetGainDisplay,
+                                            displayCurrency.code,
+                                            showSign = true
+                                        ),
+                                        style = NumericTextStyles.subAmount,
+                                        color = if (assetGainDisplay >= 0.0) wealthColors.gain else wealthColors.loss
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "  └ FX Exchange",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    val carriedNote = if (kotlin.math.abs(carriedFxDisplay) > 0.005) {
+                                        "Carried to ${holding.nativeCurrency} (${
+                                            CurrencyFormatter.formatCompact(
+                                                carriedFxDisplay,
+                                                displayCurrency.code,
+                                                showSign = true
+                                            )
+                                        })"
+                                    } else {
+                                        "Carried to ${holding.nativeCurrency} Cash"
+                                    }
+                                    Text(
+                                        text = carriedNote,
+                                        style = NumericTextStyles.subAmount,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            } else if (isForeign && kotlin.math.abs(fxGainDisplay) > 0.005) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween

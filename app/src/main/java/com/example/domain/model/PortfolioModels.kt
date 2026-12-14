@@ -350,6 +350,7 @@ data class PortfolioHistorySummary(
     val externalInvestedCapitalDisplay: Double = 0.0,
     val settledCashOpenCostDisplay: Double = 0.0,
     val settledCashOpenCostByCurrency: Map<String, Double> = emptyMap(),
+    val settledCashCostByTxId: Map<Long, Double> = emptyMap(),
     val buyTrackedKeys: Set<String> = emptySet(),
     val hasForeignRealized: Boolean = false
 )

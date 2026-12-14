@@ -242,14 +242,21 @@ fun AddBuyLotSheet(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Deduct purchase cost from CASH-${holding.nativeCurrency.uppercase()}",
+                                text = if (deductFromCash && !holding.nativeCurrency.equals(displayCurrency.code, ignoreCase = true)) {
+                                    "Uses your CASH-${holding.nativeCurrency.uppercase()} blended FX cost basis"
+                                } else {
+                                    "Deduct purchase cost from CASH-${holding.nativeCurrency.uppercase()}"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Switch(
                             checked = deductFromCash,
-                            onCheckedChange = { deductFromCash = it }
+                            onCheckedChange = {
+                                deductFromCash = it
+                                if (it) customFxText = ""
+                            }
                         )
                     }
                 }
@@ -328,7 +335,7 @@ fun AddBuyLotSheet(
                 )
             } else null
 
-            if (isForeignToDisplay && quotePair != null) {
+            if (isForeignToDisplay && quotePair != null && !deductFromCash) {
                 val effectiveNativeToDisplay = resolvedCustomFxToDisplay ?: quotePair.toDirectionalRate(
                     fromCurrency = holding.nativeCurrency,
                     toCurrency = displayCurrency.code,
@@ -459,7 +466,7 @@ fun AddBuyLotSheet(
                             buyPriceText.toDoubleOrNull(),
                             deductFromCash,
                             buyDateMillis,
-                            resolvedCustomFxToDisplay
+                            if (deductFromCash) null else resolvedCustomFxToDisplay
                         )
                     }
                 },

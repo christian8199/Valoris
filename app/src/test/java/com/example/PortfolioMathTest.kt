@@ -423,25 +423,25 @@ class PortfolioMathTest {
         assertEquals(2900.0, resCost.totalTimeline[3].value, 0.01)
         assertEquals(1500.0, resCost.totalTimeline[4].value, 0.01)
 
-        // Current Total Profit & Loss (current open holdings unrealized only):
+        // Total Profit & Loss (cumulative unrealized + realized so sells keep curve continuous):
         // b0: 0
-        // b1: unreal=100, real=0 -> current=100
-        // b2: unreal=400, real=0 -> current=400
-        // b3: unreal=(1400-1100)=300, real=400 -> current=300
-        // b4: unreal=0, real=900 -> current=0 (all sold)
+        // b1: unreal=100, real=0 -> total=100
+        // b2: unreal=400, real=0 -> total=400
+        // b3: unreal=(1400-1100)=300, real=400 -> total=700
+        // b4: unreal=0, real=900 -> total=900 (all sold)
         assertEquals(0.0, resCost.pnlTimeline[0].totalReturnDisplay, 0.01)
         assertEquals(100.0, resCost.pnlTimeline[1].totalReturnDisplay, 0.01)
         assertEquals(400.0, resCost.pnlTimeline[2].totalReturnDisplay, 0.01)
         assertEquals(300.0, resCost.pnlTimeline[3].unrealizedDisplay, 0.01)
         assertEquals(400.0, resCost.pnlTimeline[3].realizedDisplay, 0.01)
-        assertEquals(300.0, resCost.pnlTimeline[3].totalReturnDisplay, 0.01)
-        assertEquals((300.0 / 1100.0) * 100.0, resCost.pnlTimeline[3].returnPercentAtPoint!!, 0.01)
+        assertEquals(700.0, resCost.pnlTimeline[3].totalReturnDisplay, 0.01)
+        assertEquals((700.0 / 2200.0) * 100.0, resCost.pnlTimeline[3].returnPercentAtPoint!!, 0.01)
         assertEquals(0.0, resCost.pnlTimeline[4].unrealizedDisplay, 0.01)
         assertEquals(900.0, resCost.pnlTimeline[4].realizedDisplay, 0.01)
-        assertEquals(0.0, resCost.pnlTimeline[4].totalReturnDisplay, 0.01)
-        assertEquals(0.0, resCost.latestReturnPercent, 0.01)
+        assertEquals(900.0, resCost.pnlTimeline[4].totalReturnDisplay, 0.01)
+        assertEquals((900.0 / 2200.0) * 100.0, resCost.latestReturnPercent, 0.01)
 
-        // Default MWR/TWR modes also report current unrealized P&L only (0 after full exit)
+        // Default MWR/TWR modes also report cumulative P&L (900 after full exit)
         val resTwr = com.example.data.repository.PortfolioRepository.computeDualMovementTimelines(
             buckets = buckets,
             bucketSeconds = daySec,
@@ -456,11 +456,11 @@ class PortfolioMathTest {
             respectBuyDates = true,
             useMoneyWeightedReturn = true
         )
-        assertEquals(0.0, resTwr.latestTotalReturnDisplay, 0.01)
-        assertEquals(0.0, resTwr.latestReturnPercent, 0.01)
+        assertEquals(900.0, resTwr.latestTotalReturnDisplay, 0.01)
+        assertEquals((900.0 / 2200.0) * 100.0, resTwr.latestReturnPercent, 0.01)
 
-        val subTwr = (resTwr.pnlTimeline[3].twrFactorAtPoint / resTwr.pnlTimeline[1].twrFactorAtPoint - 1.0) * 100.0
-        val expectedSubTwr = ((resTwr.pnlTimeline[3].twrFactorAtPoint / resTwr.pnlTimeline[1].twrFactorAtPoint - 1.0) * 100.0)
+        val subTwr = (resTwr.pnlTimeline[3].periodTwrIndexAtPoint / resTwr.pnlTimeline[1].periodTwrIndexAtPoint - 1.0) * 100.0
+        val expectedSubTwr = ((resTwr.pnlTimeline[3].periodTwrIndexAtPoint / resTwr.pnlTimeline[1].periodTwrIndexAtPoint - 1.0) * 100.0)
         assertEquals(expectedSubTwr, subTwr, 0.0001)
     }
 
@@ -1451,14 +1451,14 @@ class PortfolioMathTest {
         assertEquals(1_600_000.0, result.pnlTimeline[1].assetPnlDisplay, 0.01)
         assertEquals(450_000.0, result.pnlTimeline[1].fxPnlDisplay, 0.01)
 
-        // b2: sold 5 @ $120 @ Rp16,000 => realized +Rp2,100,000 (recorded in Trade History / latestRealizedPnlDisplay)
-        //     remaining 5 @ $120 @ Rp16,000 = Rp9,600,000 vs cost Rp7,500,000 => current unrealized +Rp2,100,000 (Asset Rp1,600,000 + FX Rp500,000)
-        //     Current Total P&L excludes realized sells and matches remaining 5 shares = Rp2,100,000 (Asset Rp1,600,000 + FX Rp500,000)
+        // b2: sold 5 @ $120 @ Rp16,000 => realized +Rp2,100,000 (Asset Rp1,600,000 + FX Rp500,000)
+        //     remaining 5 @ $120 @ Rp16,000 = Rp9,600,000 vs cost Rp7,500,000 => unrealized +Rp2,100,000 (Asset Rp1,600,000 + FX Rp500,000)
+        //     Cumulative Total P&L combines unrealized + realized smoothly = Rp4,200,000 (Asset Rp3,200,000 + FX Rp1,000,000)
         assertEquals(2_100_000.0, result.latestRealizedPnlDisplay, 0.01)
         assertEquals(2_100_000.0, result.latestUnrealizedPnlDisplay, 0.01)
-        assertEquals(2_100_000.0, result.latestTotalReturnDisplay, 0.01)
-        assertEquals(1_600_000.0, result.latestAssetPnlDisplay, 0.01)
-        assertEquals(500_000.0, result.latestFxPnlDisplay, 0.01)
+        assertEquals(4_200_000.0, result.latestTotalReturnDisplay, 0.01)
+        assertEquals(3_200_000.0, result.latestAssetPnlDisplay, 0.01)
+        assertEquals(1_000_000.0, result.latestFxPnlDisplay, 0.01)
 
         result.pnlTimeline.forEach { pt ->
             assertEquals(pt.totalReturnDisplay, pt.assetPnlDisplay + pt.fxPnlDisplay, 0.01)
@@ -3407,8 +3407,9 @@ class PortfolioMathTest {
             com.example.data.local.FxRateEntity("USD", 1.0, "Frankfurter", nowMs)
         )
 
-        // AAPL realized gain is excluded; only open CASH-USD FX unrealized gain remains:
-        // CASH-USD unrealized FX = $1,500 * (16,500 - 16,000) = +Rp750,000 over Rp24M settled basis = +3.125%
+        // AAPL sold into CASH-USD carries $1,000 principal's 15,000 FX basis + $500 asset gain at 16,000 = Rp23,000,000 basis.
+        // At 16,500: CASH-USD unrealized FX = Rp24,750,000 - Rp23,000,000 = +Rp1,750,000 (+7.6087%),
+        // while Movement Total P&L adds realized asset gain (+Rp8,000,000) + CASH-USD unrealized FX (+Rp1,750,000) = +Rp9,750,000.
         for (useMwr in listOf(true, false)) {
             val dash = com.example.data.repository.PortfolioRepository.buildDashboardData(
                 holdingEntities = listOf(cashUsdHolding),
@@ -3422,14 +3423,14 @@ class PortfolioMathTest {
                 nowMillis = nowMs,
                 historicalFxRatesPerUsdOverride = historicalFx
             )
-            assertEquals(750_000.0, dash.totalUnrealizedGainDisplay!!, 0.01)
+            assertEquals(1_750_000.0, dash.totalUnrealizedGainDisplay!!, 0.01)
             assertEquals(0.0, dash.totalUnrealizedAssetGainDisplay!!, 0.01)
-            assertEquals(750_000.0, dash.totalUnrealizedFxGainDisplay!!, 0.01)
-            assertEquals(3.125, dash.totalUnrealizedGainPercent!!, 0.01)
+            assertEquals(1_750_000.0, dash.totalUnrealizedFxGainDisplay!!, 0.01)
+            assertEquals((1_750_000.0 / 23_000_000.0) * 100.0, dash.totalUnrealizedGainPercent!!, 0.01)
             assertEquals(0.0, dash.totalUnrealizedAssetGainPercent!!, 0.01)
-            assertEquals(3.125, dash.totalUnrealizedFxGainPercent!!, 0.01)
+            assertEquals((1_750_000.0 / 23_000_000.0) * 100.0, dash.totalUnrealizedFxGainPercent!!, 0.01)
 
-            // Reconciles cleanly with Movement Current Total Profit & Loss
+            // Movement carries 0 realized FX and reconciles open unrealized FX + realized asset gain cleanly
             val movement = com.example.data.repository.PortfolioRepository.computeDualMovementTimelines(
                 buckets = listOf(b0, b1, b2),
                 bucketSeconds = daySec,
@@ -3445,10 +3446,17 @@ class PortfolioMathTest {
                 useMoneyWeightedReturn = useMwr,
                 historicalFxRatesPerUsd = historicalFx
             )
-            assertEquals(dash.totalUnrealizedGainDisplay, movement.latestTotalReturnDisplay, 0.01)
-            assertEquals(dash.totalUnrealizedAssetGainDisplay, movement.latestAssetPnlDisplay, 0.01)
+            assertEquals(dash.totalUnrealizedGainDisplay, movement.latestUnrealizedPnlDisplay, 0.01)
+            assertEquals(8_000_000.0, movement.latestRealizedPnlDisplay, 0.01)
+            assertEquals(9_750_000.0, movement.latestTotalReturnDisplay, 0.01)
+            assertEquals(8_000_000.0, movement.latestAssetPnlDisplay, 0.01)
             assertEquals(dash.totalUnrealizedFxGainDisplay, movement.latestFxPnlDisplay, 0.01)
-            assertEquals(dash.totalUnrealizedGainPercent, movement.latestReturnPercent, 0.01)
+            val expectedMovementPct = if (useMwr) {
+                dash.totalUnrealizedGainPercent
+            } else {
+                (9_750_000.0 / 15_000_000.0) * 100.0
+            }
+            assertEquals(expectedMovementPct, movement.latestReturnPercent, 0.01)
         }
     }
 
@@ -3854,7 +3862,9 @@ class PortfolioMathTest {
             respectBuyDates = true,
             returnCalculationMode = com.example.domain.model.ReturnCalculationMode.TWR
         )
-        assertEquals(500.0, movementTwr.latestTotalReturnDisplay, 0.01)
+        assertEquals(500.0, movementTwr.latestUnrealizedPnlDisplay, 0.01)
+        assertEquals(200.0, movementTwr.latestRealizedPnlDisplay, 0.01)
+        assertEquals(700.0, movementTwr.latestTotalReturnDisplay, 0.01)
         assertEquals(25.0, movementTwr.latestReturnPercent, 0.05)
     }
 
@@ -4239,11 +4249,11 @@ class PortfolioMathTest {
                 realizedDisplay = 0.0, assetPnlDisplay = 400.0, realizedAssetPnlDisplay = 0.0,
                 fxPnlDisplay = 100.0, realizedFxPnlDisplay = 0.0
             ),
-            // Partial sell books +250 realized (200 asset + 50 fx) -> unrealized drops 500 -> 250
+            // Partial sell books +250 realized (200 asset + 50 fx) -> cumulative stays +500 (400 asset + 100 fx)
             com.example.domain.model.PnlTimelinePoint(
-                timestampSec = 300L, totalReturnDisplay = 250.0, unrealizedDisplay = 250.0,
-                realizedDisplay = 250.0, assetPnlDisplay = 200.0, realizedAssetPnlDisplay = 200.0,
-                fxPnlDisplay = 50.0, realizedFxPnlDisplay = 50.0
+                timestampSec = 300L, totalReturnDisplay = 500.0, unrealizedDisplay = 250.0,
+                realizedDisplay = 250.0, assetPnlDisplay = 400.0, realizedAssetPnlDisplay = 200.0,
+                fxPnlDisplay = 100.0, realizedFxPnlDisplay = 50.0
             )
         )
         val valPoints = listOf(
@@ -4405,5 +4415,302 @@ class PortfolioMathTest {
         assertEquals(500_000L, replayed.buyDateMillis)
         assertEquals(18_000_000.0, reconciled[0].counterAmount!!, 0.01)
         assertEquals(38_400_000.0, reconciled[1].counterAmount!!, 0.01)
+    }
+
+    @Test
+    fun selling_foreign_asset_into_foreign_cash_carries_fx_basis_and_keeps_pnl_curve_continuous() {
+        val daySec = 86_400L
+        val b0 = 20_000L * daySec
+        val b1 = b0 + daySec
+        val b2 = b0 + 2 * daySec
+        val nowMs = b2 * 1000L
+
+        val vtHolding = com.example.data.local.HoldingEntity(
+            id = 1L,
+            symbol = "VT",
+            name = "Vanguard Total World Stock ETF",
+            assetClass = com.example.domain.model.AssetClass.ETF.name,
+            quantity = 5.0,
+            unitType = UnitType.SHARES.name,
+            averageCostPerUnit = 100.0,
+            nativeCurrency = "USD",
+            manualPriceOverride = null,
+            accountLabel = "Broker",
+            buyDateMillis = b0 * 1000L,
+            updatedAt = nowMs
+        )
+        val cashUsdHolding = com.example.data.local.HoldingEntity(
+            id = 2L,
+            symbol = "CASH-USD",
+            name = "US Dollar Cash",
+            assetClass = com.example.domain.model.AssetClass.CASH.name,
+            quantity = 750.0,
+            unitType = UnitType.CURRENCY_UNIT.name,
+            averageCostPerUnit = 1.0,
+            nativeCurrency = "USD",
+            manualPriceOverride = null,
+            accountLabel = "Sale Proceeds",
+            buyDateMillis = b1 * 1000L,
+            updatedAt = nowMs
+        )
+        val txs = listOf(
+            com.example.data.local.TransactionEntity(
+                id = 101L,
+                holdingId = 1L,
+                symbol = "VT",
+                assetName = "Vanguard Total World Stock ETF",
+                assetClass = com.example.domain.model.AssetClass.ETF.name,
+                type = com.example.domain.model.TransactionType.BUY.name,
+                quantity = 10.0,
+                unitType = UnitType.SHARES.name,
+                unitPriceNative = 100.0,
+                totalAmountNative = 1_000.0,
+                nativeCurrency = "USD",
+                timestampMillis = b0 * 1000L
+            ),
+            com.example.data.local.TransactionEntity(
+                id = 102L,
+                holdingId = 1L,
+                symbol = "VT",
+                assetName = "Vanguard Total World Stock ETF",
+                assetClass = com.example.domain.model.AssetClass.ETF.name,
+                type = com.example.domain.model.TransactionType.SELL.name,
+                quantity = 5.0,
+                unitType = UnitType.SHARES.name,
+                unitPriceNative = 150.0,
+                totalAmountNative = 750.0,
+                nativeCurrency = "USD",
+                realizedPnlNative = 250.0,
+                depositedToCash = true,
+                timestampMillis = b1 * 1000L
+            )
+        )
+        val historicalFx = mapOf(
+            "IDR" to listOf(
+                com.example.domain.model.HistoricalPoint(b0, 15_000.0),
+                com.example.domain.model.HistoricalPoint(b1, 16_000.0),
+                com.example.domain.model.HistoricalPoint(b2, 16_500.0)
+            )
+        )
+        val fxRates = mapOf("USD" to 1.0, "IDR" to 16_500.0)
+
+        // 1. History summary: selling VT into USD Cash triggers ZERO realized FX gain, carries Rp11.5M basis
+        val history = PortfolioRepository.computeHistorySummary(
+            entities = txs,
+            fxRates = fxRates,
+            historicalFxRatesPerUsd = historicalFx,
+            displayCode = "IDR"
+        )
+        assertEquals(0.0, history.totalRealizedFxPnlDisplay, 0.01)
+        assertEquals(4_000_000.0, history.totalRealizedAssetPnlDisplay, 0.01)
+        assertEquals(4_000_000.0, history.totalRealizedPnlDisplay, 0.01)
+        assertEquals(11_500_000.0, history.settledCashCostByTxId[102L]!!, 0.01)
+
+        // 2. Movement timeline: P&L curve stays level at +Rp9,000,000 across the partial sell on b1 (no drop)
+        //    and reflects Rp0 realized FX at both b1 and b2
+        val movement = PortfolioRepository.computeDualMovementTimelines(
+            buckets = listOf(b0, b1, b2),
+            bucketSeconds = daySec,
+            nowMillis = nowMs,
+            transactions = txs.map { it.toDomain() },
+            currentHoldings = listOf(vtHolding.toDomain(), cashUsdHolding.toDomain()),
+            historicalPricesBySymbol = mapOf(
+                "VT" to listOf(
+                    com.example.domain.model.HistoricalPoint(b0, 100.0),
+                    com.example.domain.model.HistoricalPoint(b1, 150.0),
+                    com.example.domain.model.HistoricalPoint(b2, 150.0)
+                )
+            ),
+            cachedQuotePriceBySymbol = mapOf("VT" to 150.0),
+            effectiveCurrencyBySymbol = mapOf("VT" to "USD", "CASH-USD" to "USD"),
+            fxRates = fxRates,
+            displayCurrency = com.example.domain.model.SupportedCurrency.IDR,
+            respectBuyDates = true,
+            returnCalculationMode = com.example.domain.model.ReturnCalculationMode.COST,
+            historicalFxRatesPerUsd = historicalFx
+        )
+        // b0: 0
+        assertEquals(0.0, movement.pnlTimeline[0].totalReturnDisplay, 0.01)
+        // b1: 5 VT unrealized (Rp5M) + 5 VT realized asset (Rp4M) -> total stays Rp9M with 0 realized FX
+        assertEquals(9_000_000.0, movement.pnlTimeline[1].totalReturnDisplay, 0.01)
+        assertEquals(4_000_000.0, movement.pnlTimeline[1].realizedDisplay, 0.01)
+        assertEquals(0.0, movement.pnlTimeline[1].realizedFxPnlDisplay, 0.01)
+        assertEquals(8_125_000.0, movement.pnlTimeline[1].assetPnlDisplay, 0.01)
+        assertEquals(875_000.0, movement.pnlTimeline[1].fxPnlDisplay, 0.01)
+        // b2: total value $1,500 * 16,500 = Rp24,750,000 vs Rp15,000,000 initial = +Rp9,750,000 (+65.0% Cost)
+        assertEquals(9_750_000.0, movement.latestTotalReturnDisplay, 0.01)
+        assertEquals(8_125_000.0, movement.latestAssetPnlDisplay, 0.01)
+        assertEquals(1_625_000.0, movement.latestFxPnlDisplay, 0.01)
+        assertEquals(65.0, movement.latestReturnPercent, 0.05)
+
+        // 3. Withdrawing CASH-USD back to IDR later DOES realize the carried FX gain (+Rp875,000)
+        val withCashWithdrawal = txs + com.example.data.local.TransactionEntity(
+            id = 103L,
+            holdingId = 2L,
+            symbol = "CASH-USD",
+            assetName = "US Dollar Cash",
+            assetClass = com.example.domain.model.AssetClass.CASH.name,
+            type = com.example.domain.model.TransactionType.SELL.name,
+            quantity = 750.0,
+            unitType = UnitType.CURRENCY_UNIT.name,
+            unitPriceNative = 1.0,
+            totalAmountNative = 750.0,
+            nativeCurrency = "USD",
+            depositedToCash = false,
+            timestampMillis = b2 * 1000L
+        )
+        val afterIdrExit = PortfolioRepository.computeHistorySummary(
+            entities = withCashWithdrawal,
+            fxRates = fxRates,
+            historicalFxRatesPerUsd = historicalFx,
+            displayCode = "IDR"
+        )
+        assertEquals(875_000.0, afterIdrExit.totalRealizedFxPnlDisplay, 0.01)
+        assertEquals(4_000_000.0, afterIdrExit.totalRealizedAssetPnlDisplay, 0.01)
+    }
+
+    @Test
+    fun cash_to_cash_conversion_between_currencies_tracks_basis_and_realized_fx() {
+        val daySec = 86_400L
+        val b0 = 20_000L * daySec
+        val b1 = b0 + daySec
+        val b2 = b0 + 2 * daySec
+        val nowMs = b2 * 1000L
+
+        // User held $1,000 USD Cash bought at Rp 15,000/USD = Rp 15,000,000 basis.
+        // At b1 (1 USD = Rp 16,000, 1 EUR = Rp 17,600 => 1 USD = 16000/17600 EUR),
+        // user converts $500 USD -> €454.5454545 EUR (with linkGroupId linking SELL CASH-USD and BUY CASH-EUR).
+        val toEurAmount = 500.0 * (16_000.0 / 17_600.0)
+        val remainingUsd = com.example.data.local.HoldingEntity(
+            id = 1L,
+            symbol = "CASH-USD",
+            name = "US Dollar Cash",
+            assetClass = com.example.domain.model.AssetClass.CASH.name,
+            quantity = 500.0,
+            unitType = UnitType.CURRENCY_UNIT.name,
+            averageCostPerUnit = null,
+            nativeCurrency = "USD",
+            manualPriceOverride = null,
+            accountLabel = "Primary Account",
+            buyDateMillis = b0 * 1000L,
+            updatedAt = nowMs
+        )
+        val eurCash = com.example.data.local.HoldingEntity(
+            id = 2L,
+            symbol = "CASH-EUR",
+            name = "Euro Cash",
+            assetClass = com.example.domain.model.AssetClass.CASH.name,
+            quantity = toEurAmount,
+            unitType = UnitType.CURRENCY_UNIT.name,
+            averageCostPerUnit = null,
+            nativeCurrency = "EUR",
+            manualPriceOverride = null,
+            accountLabel = "Primary Account",
+            buyDateMillis = b1 * 1000L,
+            updatedAt = nowMs
+        )
+        val txs = listOf(
+            com.example.data.local.TransactionEntity(
+                id = 1L,
+                holdingId = 1L,
+                symbol = "CASH-USD",
+                assetName = "Cash (USD)",
+                assetClass = com.example.domain.model.AssetClass.CASH.name,
+                type = com.example.domain.model.TransactionType.BUY.name,
+                quantity = 1_000.0,
+                unitType = UnitType.CURRENCY_UNIT.name,
+                unitPriceNative = 1.0,
+                totalAmountNative = 1_000.0,
+                nativeCurrency = "USD",
+                timestampMillis = b0 * 1000L
+            ),
+            com.example.data.local.TransactionEntity(
+                id = 2L,
+                holdingId = 1L,
+                symbol = "CASH-USD",
+                assetName = "Cash (USD)",
+                assetClass = com.example.domain.model.AssetClass.CASH.name,
+                type = com.example.domain.model.TransactionType.SELL.name,
+                quantity = 500.0,
+                unitType = UnitType.CURRENCY_UNIT.name,
+                unitPriceNative = 1.0,
+                totalAmountNative = 500.0,
+                nativeCurrency = "USD",
+                counterCurrency = "EUR",
+                counterAmount = toEurAmount,
+                timestampMillis = b1 * 1000L,
+                note = "Converted 500.0 USD -> ${String.format(java.util.Locale.US, "%.2f", toEurAmount)} EUR",
+                linkGroupId = "conv-1"
+            ),
+            com.example.data.local.TransactionEntity(
+                id = 3L,
+                holdingId = 2L,
+                symbol = "CASH-EUR",
+                assetName = "Cash (EUR)",
+                assetClass = com.example.domain.model.AssetClass.CASH.name,
+                type = com.example.domain.model.TransactionType.BUY.name,
+                quantity = toEurAmount,
+                unitType = UnitType.CURRENCY_UNIT.name,
+                unitPriceNative = 1.0,
+                totalAmountNative = toEurAmount,
+                nativeCurrency = "EUR",
+                counterCurrency = "USD",
+                counterAmount = 500.0,
+                timestampMillis = b1 * 1000L,
+                note = "Converted from 500.0 USD @ 1 USD = 0.9091 EUR",
+                linkGroupId = "conv-1"
+            )
+        )
+        // Live rates at b2: 1 USD = 16,500 IDR, 1 EUR = 18,150 IDR (so EUR/USD stays 1.10 -> 1 USD = 16,500/18,150 EUR)
+        val historicalFx = mapOf(
+            "IDR" to listOf(
+                com.example.domain.model.HistoricalPoint(b0, 15_000.0),
+                com.example.domain.model.HistoricalPoint(b1, 16_000.0),
+                com.example.domain.model.HistoricalPoint(b2, 16_500.0)
+            ),
+            "EUR" to listOf(
+                com.example.domain.model.HistoricalPoint(b0, 15_000.0 / 16_500.0),
+                com.example.domain.model.HistoricalPoint(b1, 16_000.0 / 17_600.0),
+                com.example.domain.model.HistoricalPoint(b2, 16_500.0 / 18_150.0)
+            )
+        )
+        val fxEntities = listOf(
+            com.example.data.local.FxRateEntity("USD", 1.0, "Frankfurter", nowMs),
+            com.example.data.local.FxRateEntity("IDR", 16_500.0, "Frankfurter", nowMs),
+            com.example.data.local.FxRateEntity("EUR", 16_500.0 / 18_150.0, "Frankfurter", nowMs)
+        )
+
+        // Linked transaction deletion resolves both legs
+        val linked = PortfolioRepository.resolveLinkedTransactionsToDelete(txs[1], txs)
+        assertEquals(listOf(2L, 3L), linked.map { it.id }.sorted())
+
+        // History summary realizes $500 * (16,000 - 15,000) = +Rp 500,000 FX P&L on the converted USD leg
+        val fxRates = mapOf("USD" to 1.0, "IDR" to 16_500.0, "EUR" to 16_500.0 / 18_150.0)
+        val history = PortfolioRepository.computeHistorySummary(
+            entities = txs,
+            fxRates = fxRates,
+            historicalFxRatesPerUsd = historicalFx,
+            displayCode = "IDR"
+        )
+        assertEquals(500_000.0, history.totalRealizedFxPnlDisplay, 0.01)
+        assertEquals(500_000.0, history.totalRealizedPnlDisplay, 0.01)
+
+        // Dashboard shows:
+        // CASH-USD: $500 * 16,500 = Rp 8,250,000 vs Rp 7,500,000 basis => +Rp 750,000 FX P&L
+        // CASH-EUR: €454.545 * 18,150 = Rp 8,250,000 vs Rp 8,000,000 basis ($500 @ 16,000) => +Rp 250,000 FX P&L
+        val dash = PortfolioRepository.buildDashboardData(
+            holdingEntities = listOf(remainingUsd, eurCash),
+            quoteEntities = emptyList(),
+            fxEntities = fxEntities,
+            transactionEntities = txs,
+            prefs = com.example.data.local.UserPreferences(displayCurrency = com.example.domain.model.SupportedCurrency.IDR),
+            nowMillis = nowMs,
+            historicalFxRatesPerUsdOverride = historicalFx
+        )
+        val usdCard = dash.valuedHoldings.first { it.holding.symbol == "CASH-USD" }
+        val eurCard = dash.valuedHoldings.first { it.holding.symbol == "CASH-EUR" }
+        assertEquals(750_000.0, usdCard.unrealizedFxGainDisplay!!, 0.01)
+        assertEquals(250_000.0, eurCard.unrealizedFxGainDisplay!!, 0.01)
+        assertEquals(1_000_000.0, dash.totalUnrealizedGainDisplay!!, 0.01)
     }
 }

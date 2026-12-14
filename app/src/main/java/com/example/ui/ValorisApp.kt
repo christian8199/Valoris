@@ -68,10 +68,13 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.R
+import com.example.domain.model.AssetClass
 import com.example.domain.model.Holding
+import com.example.domain.model.SupportedCurrency
 import com.example.domain.model.ThemeMode
 import com.example.ui.screens.AddBuyLotSheet
 import com.example.ui.screens.AddEditHoldingSheet
+import com.example.ui.screens.ConvertCurrencySheet
 import com.example.ui.screens.FxRatesScreen
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.HoldingDetailSheet
@@ -204,6 +207,7 @@ fun ValorisApp(
         var editingHolding by remember { mutableStateOf<Holding?>(null) }
         var addBuyTargetHoldingId by remember { mutableStateOf<Long?>(null) }
         var sellTargetHoldingId by remember { mutableStateOf<Long?>(null) }
+        var convertCashTargetCurrency by remember { mutableStateOf<SupportedCurrency?>(null) }
 
         LaunchedEffect(Unit) {
             viewModel.snackbarEvents.collect { message ->
@@ -541,7 +545,14 @@ fun ValorisApp(
                                         onDeleteConfirm = {
                                             viewModel.deleteHolding(target.holding.id, target.holding.symbol)
                                         },
-                                        onDismiss = { viewModel.closeHoldingDetail() }
+                                        onDismiss = { viewModel.closeHoldingDetail() },
+                                        onConvertCashClick = if (target.holding.assetClass == AssetClass.CASH) {
+                                            {
+                                                val fromCur = SupportedCurrency.fromCode(target.holding.nativeCurrency)
+                                                viewModel.closeHoldingDetail()
+                                                convertCashTargetCurrency = fromCur
+                                            }
+                                        } else null
                                     )
                                 }
                             }
@@ -604,6 +615,41 @@ fun ValorisApp(
                                         onDismiss = { sellTargetHoldingId = null }
                                     )
                                 }
+                            }
+
+                            // Convert Cash Holding Sheet
+                            convertCashTargetCurrency?.let { fromCur ->
+                                val historicalFxRatesPerUsd by viewModel.historicalFxRatesPerUsd.collectAsStateWithLifecycle()
+                                val liveRatesPerUsd = remember(readyState.dashboard) {
+                                    CurrencyFormatter.buildRatesPerUsdMap(readyState.dashboard)
+                                }
+                                val cashBalancesByCurrency = remember(readyState.dashboard.valuedHoldings) {
+                                    readyState.dashboard.valuedHoldings
+                                        .filter { it.holding.assetClass == AssetClass.CASH }
+                                        .associate {
+                                            it.holding.nativeCurrency.uppercase(java.util.Locale.US) to it.holding.quantity
+                                        }
+                                }
+                                val defaultToCurrency = remember(fromCur, readyState.dashboard.displayCurrency) {
+                                    when {
+                                        fromCur != readyState.dashboard.displayCurrency -> readyState.dashboard.displayCurrency
+                                        fromCur == SupportedCurrency.USD -> SupportedCurrency.EUR
+                                        else -> SupportedCurrency.USD
+                                    }
+                                }
+                                ConvertCurrencySheet(
+                                    ratesPerUsd = liveRatesPerUsd,
+                                    historicalFxRatesPerUsd = historicalFxRatesPerUsd,
+                                    cashBalancesByCurrency = cashBalancesByCurrency,
+                                    initialFromCurrency = fromCur,
+                                    initialToCurrency = defaultToCurrency,
+                                    prefillDefaultAmount = false,
+                                    onConfirmConvert = { from, to, amt, rate, date ->
+                                        viewModel.convertCurrency(from, to, amt, rate, date)
+                                        convertCashTargetCurrency = null
+                                    },
+                                    onDismiss = { convertCashTargetCurrency = null }
+                                )
                             }
 
                             if (showAddEditSheet) {

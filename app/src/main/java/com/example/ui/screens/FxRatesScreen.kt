@@ -26,14 +26,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Button
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -41,16 +38,12 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
-import androidx.compose.material3.rememberDatePickerState
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -63,9 +56,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.compose.runtime.LaunchedEffect
 import com.example.R
 import com.example.data.repository.PortfolioRepository
+import com.example.domain.model.AssetClass
 import com.example.domain.model.ChartTimeframe
 import com.example.domain.model.HistoricalPoint
 import com.example.domain.model.PortfolioDashboardData
@@ -736,320 +729,45 @@ fun FxRatesScreen(
     }
 
     if (showConvertSheet) {
+        val cashBalancesByCurrency = remember(dashboard.valuedHoldings) {
+            dashboard.valuedHoldings
+                .filter { it.holding.assetClass == AssetClass.CASH }
+                .associate {
+                    it.holding.nativeCurrency.uppercase(Locale.US) to it.holding.quantity
+                }
+        }
+        val defaultFromCur = remember(cashBalancesByCurrency) {
+            val idrBal = cashBalancesByCurrency["IDR"] ?: 0.0
+            if (idrBal > 1e-8) {
+                SupportedCurrency.IDR
+            } else {
+                val topHeld = cashBalancesByCurrency.entries
+                    .filter { it.value > 1e-8 }
+                    .maxByOrNull { it.value }
+                    ?.key
+                if (topHeld != null) SupportedCurrency.fromCode(topHeld) else SupportedCurrency.IDR
+            }
+        }
+        val defaultToCur = remember(defaultFromCur, dashboard.displayCurrency) {
+            when {
+                defaultFromCur != SupportedCurrency.USD -> SupportedCurrency.USD
+                dashboard.displayCurrency != defaultFromCur -> dashboard.displayCurrency
+                else -> SupportedCurrency.EUR
+            }
+        }
         ConvertCurrencySheet(
             ratesPerUsd = ratesPerUsd,
             historicalFxRatesPerUsd = historicalFxRatesPerUsd,
+            cashBalancesByCurrency = cashBalancesByCurrency,
+            initialFromCurrency = defaultFromCur,
+            initialToCurrency = defaultToCur,
+            prefillDefaultAmount = cashBalancesByCurrency.isEmpty(),
             onConfirmConvert = { from, to, amt, rate, date ->
                 onConvertCurrency(from, to, amt, rate, date)
                 showConvertSheet = false
             },
             onDismiss = { showConvertSheet = false }
         )
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ConvertCurrencySheet(
-    ratesPerUsd: Map<String, Double>,
-    historicalFxRatesPerUsd: Map<String, List<HistoricalPoint>>,
-    onConfirmConvert: (fromCurrency: String, toCurrency: String, fromAmount: Double, fxRate: Double, conversionDateMillis: Long) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var fromCurrency by remember { mutableStateOf(SupportedCurrency.IDR) }
-    var toCurrency by remember { mutableStateOf(SupportedCurrency.USD) }
-    var showFromMenu by remember { mutableStateOf(false) }
-    var showToMenu by remember { mutableStateOf(false) }
-    var fromAmountText by remember { mutableStateOf("15800000") }
-    var conversionDateMillis by remember { mutableStateOf(System.currentTimeMillis()) }
-    var showDatePicker by remember { mutableStateOf(false) }
-
-    val dateRatesPerUsd = remember(conversionDateMillis, ratesPerUsd, historicalFxRatesPerUsd) {
-        PortfolioRepository.lookupRatesPerUsdAtTimestamp(
-            timestampSec = conversionDateMillis / 1000L,
-            historicalFxRatesPerUsd = historicalFxRatesPerUsd,
-            liveRatesPerUsd = ratesPerUsd
-        )
-    }
-
-    val quotePair = remember(fromCurrency, toCurrency, dateRatesPerUsd) {
-        CurrencyFormatter.resolveStrongerFxQuote(
-            currencyA = fromCurrency.code,
-            currencyB = toCurrency.code,
-            ratesPerUsd = dateRatesPerUsd
-        )
-    }
-
-    var hasUserEditedRate by remember(fromCurrency, toCurrency) { mutableStateOf(false) }
-    var strongerRateText by remember(fromCurrency, toCurrency) {
-        mutableStateOf(CurrencyFormatter.formatStrongerRateInput(quotePair.defaultRate))
-    }
-    LaunchedEffect(quotePair.defaultRate, fromCurrency, toCurrency, conversionDateMillis) {
-        if (!hasUserEditedRate) {
-            strongerRateText = CurrencyFormatter.formatStrongerRateInput(quotePair.defaultRate)
-        }
-    }
-
-    val fromAmount = fromAmountText.toDoubleOrNull() ?: 0.0
-    val enteredStrongerRate = strongerRateText.toDoubleOrNull()?.takeIf { it > 0.0 } ?: quotePair.defaultRate
-    val directionalFxRate = quotePair.toDirectionalRate(
-        fromCurrency = fromCurrency.code,
-        toCurrency = toCurrency.code,
-        enteredRate = enteredStrongerRate
-    )
-    val toAmount = fromAmount * directionalFxRate
-    val wealthColors = LocalWealthColors.current
-
-    BackHandler(onBack = onDismiss)
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(20.dp)
-                .navigationBarsPadding(),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Text(
-                text = "Convert Cash Currency",
-                style = MaterialTheme.typography.headlineSmall,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // From Currency
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("FROM CURRENCY", style = MaterialTheme.typography.labelSmall)
-                    OutlinedButton(
-                        onClick = { showFromMenu = true },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(fromCurrency.code)
-                    }
-                    DropdownMenu(expanded = showFromMenu, onDismissRequest = { showFromMenu = false }) {
-                        SupportedCurrency.entries.forEach { cur ->
-                            DropdownMenuItem(
-                                text = { Text("${cur.code} - ${cur.displayName}") },
-                                onClick = {
-                                    fromCurrency = cur
-                                    showFromMenu = false
-                                }
-                            )
-                        }
-                    }
-                }
-
-                IconButton(
-                    onClick = {
-                        val tmp = fromCurrency
-                        fromCurrency = toCurrency
-                        toCurrency = tmp
-                    }
-                ) {
-                    Icon(Icons.Filled.SwapHoriz, contentDescription = "Swap")
-                }
-
-                // To Currency
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("TO CURRENCY", style = MaterialTheme.typography.labelSmall)
-                    OutlinedButton(
-                        onClick = { showToMenu = true },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(toCurrency.code)
-                    }
-                    DropdownMenu(expanded = showToMenu, onDismissRequest = { showToMenu = false }) {
-                        SupportedCurrency.entries.forEach { cur ->
-                            DropdownMenuItem(
-                                text = { Text("${cur.code} - ${cur.displayName}") },
-                                onClick = {
-                                    toCurrency = cur
-                                    showToMenu = false
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-
-            OutlinedTextField(
-                value = fromAmountText,
-                onValueChange = { if (it.isEmpty() || it.matches(DECIMAL_INPUT_REGEX)) fromAmountText = it },
-                label = { Text("Amount in ${fromCurrency.code}") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            OutlinedTextField(
-                value = strongerRateText,
-                onValueChange = {
-                    if (it.isEmpty() || it.matches(DECIMAL_INPUT_REGEX)) {
-                        strongerRateText = it
-                        hasUserEditedRate = true
-                    }
-                },
-                label = { Text("Rate (1 ${quotePair.baseCurrency} = ? ${quotePair.quoteCurrency})") },
-                trailingIcon = if (hasUserEditedRate) {
-                    {
-                        TextButton(
-                            onClick = {
-                                hasUserEditedRate = false
-                                strongerRateText = CurrencyFormatter.formatStrongerRateInput(quotePair.defaultRate)
-                            }
-                        ) {
-                            Text("Auto")
-                        }
-                    }
-                } else null,
-                supportingText = if (fromCurrency != toCurrency) {
-                    {
-                        val srcLabel = "Frankfurter (ECB)"
-                        Text(
-                            if (hasUserEditedRate) {
-                                "Custom · $srcLabel ref: 1 ${quotePair.baseCurrency} = ${CurrencyFormatter.formatStrongerRateInput(quotePair.defaultRate)} ${quotePair.quoteCurrency}"
-                            } else {
-                                "Auto ($srcLabel · ${CurrencyFormatter.formatDate(conversionDateMillis)})"
-                            }
-                        )
-                    }
-                } else null,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("convert_fx_rate_input")
-            )
-
-            // Conversion Date Selector
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { showDatePicker = true },
-                shape = MaterialTheme.shapes.small,
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = androidx.compose.material.icons.Icons.Filled.CalendarToday,
-                            contentDescription = "Conversion date",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Column {
-                            Text(
-                                text = "Conversion Date",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = CurrencyFormatter.formatDate(conversionDateMillis),
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
-                }
-            }
-
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.medium,
-                color = wealthColors.gainContainer.copy(alpha = 0.5f),
-                border = BorderStroke(1.dp, wealthColors.gain.copy(alpha = 0.4f))
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Converted Result", style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        text = CurrencyFormatter.formatAmount(toAmount, toCurrency.code),
-                        style = NumericTextStyles.cardAmount,
-                        fontWeight = FontWeight.Bold,
-                        color = wealthColors.gain
-                    )
-                }
-            }
-
-            Button(
-                onClick = {
-                    if (fromAmount > 0.0 && directionalFxRate > 0.0 && fromCurrency != toCurrency) {
-                        onConfirmConvert(
-                            fromCurrency.code,
-                            toCurrency.code,
-                            fromAmount,
-                            directionalFxRate,
-                            conversionDateMillis
-                        )
-                    }
-                },
-                enabled = fromAmount > 0.0 && directionalFxRate > 0.0 && fromCurrency != toCurrency,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("confirm_convert_currency_button"),
-                shape = MaterialTheme.shapes.medium
-            ) {
-                Text("Confirm Cash Conversion")
-            }
-        }
-    }
-
-    if (showDatePicker) {
-        val todayEnd = remember { CurrencyFormatter.utcTodayEndMillis() }
-        val datePickerState = rememberDatePickerState(
-            initialSelectedDateMillis = CurrencyFormatter.localMillisToUtcDatePickerMillis(conversionDateMillis),
-            selectableDates = object : SelectableDates {
-                override fun isSelectableDate(utcTimeMillis: Long): Boolean {
-                    return utcTimeMillis <= todayEnd
-                }
-            }
-        )
-        DatePickerDialog(
-            onDismissRequest = { showDatePicker = false },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        conversionDateMillis = datePickerState.selectedDateMillis?.let {
-                            CurrencyFormatter.utcDatePickerMillisToLocalNoon(it)
-                        } ?: conversionDateMillis
-                        showDatePicker = false
-                    }
-                ) {
-                    Text("Confirm")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDatePicker = false }) {
-                    Text("Cancel")
-                }
-            }
-        ) {
-            DatePicker(state = datePickerState)
-        }
     }
 }
 

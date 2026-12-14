@@ -654,7 +654,49 @@ fun AddEditHoldingSheet(
                 )
             }
 
-            if (isForeignToDisplay && quotePair != null) {
+            if (!isEditing && assetClass != AssetClass.CASH) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Deduct from ${nativeCurrency.ifBlank { "USD" }} Cash",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (deductFromCash && isForeignToDisplay) {
+                                    "Uses your CASH-$effectiveBuyCurrency blended FX cost basis"
+                                } else {
+                                    "Deduct purchase cost from CASH-${nativeCurrency.ifBlank { "USD" }.uppercase()}"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = deductFromCash,
+                            onCheckedChange = {
+                                deductFromCash = it
+                                if (it) customFxText = ""
+                            }
+                        )
+                    }
+                }
+            }
+
+            if (isForeignToDisplay && quotePair != null && !deductFromCash) {
                 val enteredStrongerFx = customFxText.toDoubleOrNull()?.takeIf { it > 0.0 }
                 val effectiveNativeToDisplay = quotePair.toDirectionalRate(
                     fromCurrency = effectiveBuyCurrency,
@@ -708,41 +750,6 @@ fun AddEditHoldingSheet(
                 )
             }
 
-            if (!isEditing && assetClass != AssetClass.CASH) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Deduct from ${nativeCurrency.ifBlank { "USD" }} Cash",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "Deduct purchase cost from CASH-${nativeCurrency.ifBlank { "USD" }.uppercase()}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = deductFromCash,
-                            onCheckedChange = { deductFromCash = it }
-                        )
-                    }
-                }
-            }
-
             validationError?.let { error ->
                 Text(
                     text = error,
@@ -767,7 +774,7 @@ fun AddEditHoldingSheet(
                                 searchSuggestions.firstOrNull { it.symbol.equals(cleanSymbol, ignoreCase = true) }?.name
                                     ?: cleanSymbol
                             }
-                            val resolvedCustomFxToDisplay = if (isForeignToDisplay && quotePair != null) {
+                            val resolvedCustomFxToDisplay = if (!deductFromCash && isForeignToDisplay && quotePair != null) {
                                 customFxText.toDoubleOrNull()?.takeIf { it > 0.0 }?.let { entered ->
                                     quotePair.toDirectionalRate(
                                         fromCurrency = effectiveBuyCurrency,

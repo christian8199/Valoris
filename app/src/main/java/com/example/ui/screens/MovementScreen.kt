@@ -564,7 +564,7 @@ fun MovementScreen(
                                     text = when {
                                         isRanging -> "RANGE PROFIT & LOSS CHANGE (${movement.timeframe.label})"
                                         isScrubbing -> "PROFIT & LOSS AT POINT"
-                                        pnlSnapshot.isSinceInception -> "CURRENT TOTAL PROFIT & LOSS"
+                                        pnlSnapshot.isSinceInception -> "TOTAL PROFIT & LOSS (SINCE INCEPTION)"
                                         else -> "RANGE PROFIT & LOSS CHANGE (${movement.timeframe.label})"
                                     },
                                     style = MaterialTheme.typography.labelMedium,
@@ -610,11 +610,29 @@ fun MovementScreen(
                                         )
                                         when {
                                             isScrubbing -> "On $scrubLabel · Point P&L"
-                                            pnlSnapshot.isSinceInception -> "Current holdings only · 2 fingers for range"
+                                            pnlSnapshot.isSinceInception -> {
+                                                if (kotlin.math.abs(pnlSnapshot.realizedDisplay) > 0.005) {
+                                                    val unrealTxt = CurrencyFormatter.formatCompact(
+                                                        amount = pnlSnapshot.unrealizedDisplay,
+                                                        currencyCode = dashboard.displayCurrency.code,
+                                                        isHidden = dashboard.isBalanceHidden,
+                                                        showSign = true
+                                                    )
+                                                    val realTxt = CurrencyFormatter.formatCompact(
+                                                        amount = pnlSnapshot.realizedDisplay,
+                                                        currencyCode = dashboard.displayCurrency.code,
+                                                        isHidden = dashboard.isBalanceHidden,
+                                                        showSign = true
+                                                    )
+                                                    "Unrealized $unrealTxt · Realized $realTxt"
+                                                } else {
+                                                    "Since inception · 2 fingers for range"
+                                                }
+                                            }
                                             else -> "${movement.timeframe.label} range · 2 fingers for range"
                                         }
                                     } ?: if (pnlSnapshot.isSinceInception) {
-                                        "Current Holdings Total P&L"
+                                        "Total P&L (Since Inception)"
                                     } else {
                                         "${movement.timeframe.label} Range Profit & Loss Change"
                                     }
@@ -1094,11 +1112,9 @@ internal fun computePnlDisplaySnapshot(
     if (rangeStartPnl != null && rangeEndPnl != null && rangeStartIdx != null && rangeEndIdx != null) {
         val unrealizedDelta = rangeEndPnl.unrealizedDisplay - rangeStartPnl.unrealizedDisplay
         val realizedDelta = rangeEndPnl.realizedDisplay - rangeStartPnl.realizedDisplay
-        val pnl = unrealizedDelta + realizedDelta
-        val assetDelta = (rangeEndPnl.assetPnlDisplay - rangeStartPnl.assetPnlDisplay) +
-            (rangeEndPnl.realizedAssetPnlDisplay - rangeStartPnl.realizedAssetPnlDisplay)
-        val fxDelta = (rangeEndPnl.fxPnlDisplay - rangeStartPnl.fxPnlDisplay) +
-            (rangeEndPnl.realizedFxPnlDisplay - rangeStartPnl.realizedFxPnlDisplay)
+        val pnl = rangeEndPnl.totalReturnDisplay - rangeStartPnl.totalReturnDisplay
+        val assetDelta = rangeEndPnl.assetPnlDisplay - rangeStartPnl.assetPnlDisplay
+        val fxDelta = rangeEndPnl.fxPnlDisplay - rangeStartPnl.fxPnlDisplay
         val pct = if (returnCalculationMode == ReturnCalculationMode.TWR) {
             if (rangeStartPnl.periodTwrIndexAtPoint > 1e-8) {
                 ((rangeEndPnl.periodTwrIndexAtPoint / rangeStartPnl.periodTwrIndexAtPoint) - 1.0) * 100.0
@@ -1167,11 +1183,9 @@ internal fun computePnlDisplaySnapshot(
     return if (firstPnl != null && lastPnl != null) {
         val unrealizedDelta = lastPnl.unrealizedDisplay - firstPnl.unrealizedDisplay
         val realizedDelta = lastPnl.realizedDisplay - firstPnl.realizedDisplay
-        val pnl = unrealizedDelta + realizedDelta
-        val assetDelta = (lastPnl.assetPnlDisplay - firstPnl.assetPnlDisplay) +
-            (lastPnl.realizedAssetPnlDisplay - firstPnl.realizedAssetPnlDisplay)
-        val fxDelta = (lastPnl.fxPnlDisplay - firstPnl.fxPnlDisplay) +
-            (lastPnl.realizedFxPnlDisplay - firstPnl.realizedFxPnlDisplay)
+        val pnl = lastPnl.totalReturnDisplay - firstPnl.totalReturnDisplay
+        val assetDelta = lastPnl.assetPnlDisplay - firstPnl.assetPnlDisplay
+        val fxDelta = lastPnl.fxPnlDisplay - firstPnl.fxPnlDisplay
         val periodPct = if (returnCalculationMode == ReturnCalculationMode.TWR) {
             if (firstPnl.periodTwrIndexAtPoint > 1e-8) {
                 ((lastPnl.periodTwrIndexAtPoint / firstPnl.periodTwrIndexAtPoint) - 1.0) * 100.0

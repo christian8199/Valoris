@@ -841,7 +841,7 @@ fun OverviewScreen(
                                 Text(
                                     text = when {
                                         !isOverviewReturnMode -> "Total Asset Movement"
-                                        movement.coversSinceInception -> "Current Total Profit & Loss"
+                                        movement.coversSinceInception -> "Total Profit & Loss"
                                         else -> "Range Profit & Loss Change (${movement.timeframe.label})"
                                     },
                                     style = MaterialTheme.typography.titleLarge,
@@ -860,6 +860,7 @@ fun OverviewScreen(
                                     movement.coversSinceInception,
                                     movement.periodChangePercent,
                                     movement.latestTotalReturnDisplay,
+                                    movement.latestRealizedPnlDisplay,
                                     movement.latestReturnPercent,
                                     dashboard.displayCurrency.code,
                                     dashboard.isBalanceHidden,
@@ -877,12 +878,21 @@ fun OverviewScreen(
                                                 isHidden = dashboard.isBalanceHidden,
                                                 showSign = true
                                             )
-                                            "$amountTxt (${CurrencyFormatter.formatPercent(movement.latestReturnPercent)})"
+                                            if (kotlin.math.abs(movement.latestRealizedPnlDisplay) > 0.005) {
+                                                val realTxt = CurrencyFormatter.formatCompact(
+                                                    amount = movement.latestRealizedPnlDisplay,
+                                                    currencyCode = dashboard.displayCurrency.code,
+                                                    isHidden = dashboard.isBalanceHidden,
+                                                    showSign = true
+                                                )
+                                                "$amountTxt (${CurrencyFormatter.formatPercent(movement.latestReturnPercent)}) · Incl. $realTxt realized"
+                                            } else {
+                                                "$amountTxt (${CurrencyFormatter.formatPercent(movement.latestReturnPercent)})"
+                                            }
                                         } else if (!movement.coversSinceInception && movement.pnlTimeline.size >= 2) {
                                             val firstPoint = movement.pnlTimeline.first()
                                             val lastPoint = movement.pnlTimeline.last()
-                                            val pnlWindow = (lastPoint.unrealizedDisplay - firstPoint.unrealizedDisplay) +
-                                                (lastPoint.realizedDisplay - firstPoint.realizedDisplay)
+                                            val pnlWindow = lastPoint.totalReturnDisplay - firstPoint.totalReturnDisplay
                                             val windowReturnPct = if (effectiveReturnMode == com.example.domain.model.ReturnCalculationMode.TWR) {
                                                 val startFactor = firstPoint.periodTwrIndexAtPoint
                                                 val endFactor = lastPoint.periodTwrIndexAtPoint
