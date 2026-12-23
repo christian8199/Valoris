@@ -81,6 +81,7 @@ fun SettingsScreen(
     onSelectDisplayCurrency: (SupportedCurrency) -> Unit,
     onToggleCompactNumbers: (Boolean) -> Unit,
     onToggleShowPnlOnCards: (Boolean) -> Unit,
+    onToggleIncludeRealizedPnlInOverview: (Boolean) -> Unit,
     onSelectReturnCalculationMode: (ReturnCalculationMode) -> Unit,
     onToggleExtendedHoursPrice: (Boolean) -> Unit,
     onSelectOverviewGraphMode: (MovementGraphMode) -> Unit,
@@ -445,6 +446,16 @@ fun SettingsScreen(
                         checked = dashboard.showPnlOnCards,
                         onCheckedChange = onToggleShowPnlOnCards,
                         testTag = "switch_show_pnl_cards"
+                    )
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    SettingsToggleRow(
+                        title = "Include Realized P&L in Overview",
+                        subtitle = "Combine closed gains & losses with open positions on the Overview hero card",
+                        checked = dashboard.includeRealizedPnlInOverview,
+                        onCheckedChange = onToggleIncludeRealizedPnlInOverview,
+                        testTag = "switch_include_realized_pnl_overview"
                     )
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

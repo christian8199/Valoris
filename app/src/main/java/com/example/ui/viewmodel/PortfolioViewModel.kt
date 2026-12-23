@@ -534,6 +534,12 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun setIncludeRealizedPnlInOverview(include: Boolean) {
+        viewModelScope.launch {
+            repository.setIncludeRealizedPnlInOverview(include)
+        }
+    }
+
     fun setReturnCalculationMode(mode: ReturnCalculationMode) {
         viewModelScope.launch {
             repository.setReturnCalculationMode(mode)

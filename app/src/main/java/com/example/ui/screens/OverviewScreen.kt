@@ -379,35 +379,51 @@ fun OverviewScreen(
                             }
 
                             val activeReturnMode = dashboard.effectiveReturnCalculationMode
-                            val (heroTwrPct, isWindowScopedTwr) = remember(
+                            val heroPnl = remember(
+                                dashboard.includeRealizedPnlInOverview,
                                 activeReturnMode,
                                 movement.isLoading,
                                 movement.coversSinceInception,
                                 movement.latestReturnPercent,
                                 movement.pnlTimeline,
-                                dashboard.totalUnrealizedGainPercent
+                                dashboard.totalUnrealizedGainDisplay,
+                                dashboard.totalUnrealizedGainPercent,
+                                dashboard.totalUnrealizedAssetGainDisplay,
+                                dashboard.totalUnrealizedFxGainDisplay,
+                                dashboard.totalUnrealizedAssetGainPercent,
+                                dashboard.totalUnrealizedFxGainPercent,
+                                dashboard.totalOpenCostBasisDisplay,
+                                dashboard.totalRealizedGainDisplay,
+                                dashboard.totalRealizedAssetGainDisplay,
+                                dashboard.totalRealizedFxGainDisplay,
+                                dashboard.totalRealizedCostBasisDisplay,
+                                dashboard.settledForeignCashCostDisplay,
+                                dashboard.hasForeignRealized
                             ) {
-                                resolveOverviewHeroTwrPercent(dashboard, movement)
-                            }
-                            val useLiveTwrHeadline = activeReturnMode == ReturnCalculationMode.TWR &&
-                                !movement.isLoading &&
-                                movement.pnlTimeline.isNotEmpty()
-                            val headlineGainPct = if (activeReturnMode == ReturnCalculationMode.TWR) {
-                                heroTwrPct
-                            } else {
-                                dashboard.totalUnrealizedGainPercent
+                                resolveOverviewHeroPnl(dashboard, movement)
                             }
 
-                            dashboard.totalUnrealizedGainDisplay?.let { totalGain ->
-                                val isPnlGain = totalGain >= 0.0
+                            heroPnl?.let { pnl ->
+                                val isPnlGain = pnl.totalGainDisplay >= 0.0
                                 val pnlColor = if (isPnlGain) {
                                     wealthColors.heroBadgeGain
                                 } else {
                                     wealthColors.heroBadgeLoss
                                 }
+                                val labelText = when {
+                                    pnl.includesRealized && pnl.isWindowScopedTwr ->
+                                        "Total P&L · ${activeReturnMode.label} · ${movement.timeframe.label}"
+                                    pnl.includesRealized ->
+                                        "Total P&L · ${activeReturnMode.label}"
+                                    pnl.isWindowScopedTwr ->
+                                        "P&L · ${activeReturnMode.label} · ${movement.timeframe.label}"
+                                    else ->
+                                        "P&L · ${activeReturnMode.label}"
+                                }
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
-                                    color = wealthColors.heroBadgeSurface
+                                    color = wealthColors.heroBadgeSurface,
+                                    modifier = Modifier.testTag("hero_total_pnl_badge")
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -415,11 +431,7 @@ fun OverviewScreen(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         Text(
-                                            text = if (isWindowScopedTwr) {
-                                                "P&L · ${activeReturnMode.label} · ${movement.timeframe.label}"
-                                            } else {
-                                                "P&L · ${activeReturnMode.label}"
-                                            },
+                                            text = labelText,
                                             style = MaterialTheme.typography.labelSmall,
                                             color = wealthColors.onHeroCardMuted,
                                             maxLines = 1,
@@ -428,14 +440,14 @@ fun OverviewScreen(
                                         Text(
                                             text = "${
                                                 CurrencyFormatter.formatCompact(
-                                                    amount = totalGain,
+                                                    amount = pnl.totalGainDisplay,
                                                     currencyCode = dashboard.displayCurrency.code,
                                                     isHidden = dashboard.isBalanceHidden,
                                                     showSign = true
                                                 )
                                             } (${
                                                 CurrencyFormatter.formatPercent(
-                                                    headlineGainPct ?: 0.0
+                                                    pnl.headlineGainPercent ?: 0.0
                                                 )
                                             })",
                                             style = NumericTextStyles.badge,
@@ -445,95 +457,124 @@ fun OverviewScreen(
                                         )
                                     }
                                 }
-                            }
 
-                            if (dashboard.totalUnrealizedFxGainDisplay != null && dashboard.totalUnrealizedAssetGainDisplay != null) {
-                                val assetGain = dashboard.totalUnrealizedAssetGainDisplay
-                                val fxGain = dashboard.totalUnrealizedFxGainDisplay
-                                val (resolvedAssetPct, resolvedFxPct) = if (useLiveTwrHeadline) {
-                                    PortfolioRepository.computeProportionalTwrBreakdown(
-                                        headlineTwrPct = headlineGainPct,
-                                        totalPnl = dashboard.totalUnrealizedGainDisplay,
-                                        assetPnl = assetGain,
-                                        fxPnl = fxGain
-                                    )
-                                } else {
-                                    dashboard.totalUnrealizedAssetGainPercent to dashboard.totalUnrealizedFxGainPercent
-                                }
-                                val assetColor = if (assetGain >= 0.0) wealthColors.heroBadgeGain else wealthColors.heroBadgeLoss
-                                val fxColor = if (fxGain >= 0.0) wealthColors.heroBadgeGain else wealthColors.heroBadgeLoss
-                                val assetPctSuffix = resolvedAssetPct?.let {
-                                    " (${CurrencyFormatter.formatPercent(it)})"
-                                } ?: ""
-                                val fxPctSuffix = resolvedFxPct?.let {
-                                    " (${CurrencyFormatter.formatPercent(it)})"
-                                } ?: ""
-
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = wealthColors.heroBadgeSurface,
-                                    modifier = Modifier.testTag("hero_asset_pnl_badge")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                if (pnl.includesRealized) {
+                                    val realColor = if (dashboard.totalRealizedGainDisplay >= 0.0) {
+                                        wealthColors.heroBadgeGain
+                                    } else {
+                                        wealthColors.heroBadgeLoss
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = wealthColors.heroBadgeSurface,
+                                        modifier = Modifier.testTag("hero_realized_pnl_badge")
                                     ) {
-                                        Text(
-                                            text = "Asset P&L",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = wealthColors.onHeroCardMuted,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                        Text(
-                                            text = "${
-                                                CurrencyFormatter.formatCompact(
-                                                    amount = assetGain,
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = "Incl. Realized",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = wealthColors.onHeroCardMuted,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                            Text(
+                                                text = CurrencyFormatter.formatCompact(
+                                                    amount = dashboard.totalRealizedGainDisplay,
                                                     currencyCode = dashboard.displayCurrency.code,
                                                     isHidden = dashboard.isBalanceHidden,
                                                     showSign = true
-                                                )
-                                            }$assetPctSuffix",
-                                            style = NumericTextStyles.badge,
-                                            color = assetColor,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
+                                                ),
+                                                style = NumericTextStyles.badge,
+                                                color = realColor,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
                                     }
                                 }
 
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = wealthColors.heroBadgeSurface,
-                                    modifier = Modifier.testTag("hero_fx_pnl_badge")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                if (pnl.assetGainDisplay != null && pnl.fxGainDisplay != null) {
+                                    val assetGain = pnl.assetGainDisplay
+                                    val fxGain = pnl.fxGainDisplay
+                                    val assetColor = if (assetGain >= 0.0) wealthColors.heroBadgeGain else wealthColors.heroBadgeLoss
+                                    val fxColor = if (fxGain >= 0.0) wealthColors.heroBadgeGain else wealthColors.heroBadgeLoss
+                                    val assetPctSuffix = pnl.assetGainPercent?.let {
+                                        " (${CurrencyFormatter.formatPercent(it)})"
+                                    } ?: ""
+                                    val fxPctSuffix = pnl.fxGainPercent?.let {
+                                        " (${CurrencyFormatter.formatPercent(it)})"
+                                    } ?: ""
+
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = wealthColors.heroBadgeSurface,
+                                        modifier = Modifier.testTag("hero_asset_pnl_badge")
                                     ) {
-                                        Text(
-                                            text = "FX P&L",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = wealthColors.onHeroCardMuted,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                        Text(
-                                            text = "${
-                                                CurrencyFormatter.formatCompact(
-                                                    amount = fxGain,
-                                                    currencyCode = dashboard.displayCurrency.code,
-                                                    isHidden = dashboard.isBalanceHidden,
-                                                    showSign = true
-                                                )
-                                            }$fxPctSuffix",
-                                            style = NumericTextStyles.badge,
-                                            color = fxColor,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = "Asset P&L",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = wealthColors.onHeroCardMuted,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                            Text(
+                                                text = "${
+                                                    CurrencyFormatter.formatCompact(
+                                                        amount = assetGain,
+                                                        currencyCode = dashboard.displayCurrency.code,
+                                                        isHidden = dashboard.isBalanceHidden,
+                                                        showSign = true
+                                                    )
+                                                }$assetPctSuffix",
+                                                style = NumericTextStyles.badge,
+                                                color = assetColor,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = wealthColors.heroBadgeSurface,
+                                        modifier = Modifier.testTag("hero_fx_pnl_badge")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = "FX P&L",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = wealthColors.onHeroCardMuted,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                            Text(
+                                                text = "${
+                                                    CurrencyFormatter.formatCompact(
+                                                        amount = fxGain,
+                                                        currencyCode = dashboard.displayCurrency.code,
+                                                        isHidden = dashboard.isBalanceHidden,
+                                                        showSign = true
+                                                    )
+                                                }$fxPctSuffix",
+                                                style = NumericTextStyles.badge,
+                                                color = fxColor,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1283,6 +1324,119 @@ private fun CustomAllocationLegendColumn(
             }
         }
     }
+}
+
+internal data class OverviewHeroPnlSnapshot(
+    val totalGainDisplay: Double,
+    val headlineGainPercent: Double?,
+    val assetGainDisplay: Double?,
+    val fxGainDisplay: Double?,
+    val assetGainPercent: Double?,
+    val fxGainPercent: Double?,
+    val isWindowScopedTwr: Boolean,
+    val includesRealized: Boolean
+)
+
+internal fun resolveOverviewHeroPnl(
+    dashboard: PortfolioDashboardData,
+    movement: PortfolioMovementData
+): OverviewHeroPnlSnapshot? {
+    val activeReturnMode = dashboard.effectiveReturnCalculationMode
+    val (heroTwrPct, isWindowScopedTwr) = resolveOverviewHeroTwrPercent(dashboard, movement)
+    val useLiveTwrHeadline = activeReturnMode == ReturnCalculationMode.TWR &&
+        !movement.isLoading &&
+        movement.pnlTimeline.isNotEmpty()
+
+    val hasRealized = kotlin.math.abs(dashboard.totalRealizedGainDisplay) > 0.005 ||
+        dashboard.totalRealizedCostBasisDisplay > 0.0
+    if (!dashboard.includeRealizedPnlInOverview || !hasRealized) {
+        val totalGain = dashboard.totalUnrealizedGainDisplay ?: return null
+        val headlineGainPct = if (activeReturnMode == ReturnCalculationMode.TWR) {
+            heroTwrPct
+        } else {
+            dashboard.totalUnrealizedGainPercent
+        }
+        val showAttribution = dashboard.totalUnrealizedFxGainDisplay != null &&
+            dashboard.totalUnrealizedAssetGainDisplay != null
+        val assetGain = if (showAttribution) dashboard.totalUnrealizedAssetGainDisplay else null
+        val fxGain = if (showAttribution) dashboard.totalUnrealizedFxGainDisplay else null
+        val (assetPct, fxPct) = if (showAttribution && assetGain != null && fxGain != null) {
+            if (useLiveTwrHeadline) {
+                PortfolioRepository.computeProportionalTwrBreakdown(
+                    headlineTwrPct = headlineGainPct,
+                    totalPnl = totalGain,
+                    assetPnl = assetGain,
+                    fxPnl = fxGain
+                )
+            } else {
+                dashboard.totalUnrealizedAssetGainPercent to dashboard.totalUnrealizedFxGainPercent
+            }
+        } else {
+            null to null
+        }
+        return OverviewHeroPnlSnapshot(
+            totalGainDisplay = totalGain,
+            headlineGainPercent = headlineGainPct,
+            assetGainDisplay = assetGain,
+            fxGainDisplay = fxGain,
+            assetGainPercent = assetPct,
+            fxGainPercent = fxPct,
+            isWindowScopedTwr = isWindowScopedTwr,
+            includesRealized = false
+        )
+    }
+
+    val unrealTotal = dashboard.totalUnrealizedGainDisplay ?: 0.0
+    val combinedTotal = unrealTotal + dashboard.totalRealizedGainDisplay
+    val combinedCostDenom = (
+        dashboard.totalOpenCostBasisDisplay +
+            dashboard.totalRealizedCostBasisDisplay -
+            dashboard.settledForeignCashCostDisplay
+        ).coerceAtLeast(0.0)
+    val headlineGainPct = if (activeReturnMode == ReturnCalculationMode.TWR) {
+        if (useLiveTwrHeadline) heroTwrPct
+        else if (combinedCostDenom > 0.0) (combinedTotal / combinedCostDenom) * 100.0
+        else dashboard.totalUnrealizedGainPercent
+    } else {
+        if (combinedCostDenom > 0.0) (combinedTotal / combinedCostDenom) * 100.0 else null
+    }
+
+    val showAttribution = dashboard.totalUnrealizedFxGainDisplay != null ||
+        dashboard.hasForeignRealized ||
+        kotlin.math.abs(dashboard.totalRealizedFxGainDisplay) > 0.005
+    val assetGain = if (showAttribution) {
+        (dashboard.totalUnrealizedAssetGainDisplay ?: unrealTotal) + dashboard.totalRealizedAssetGainDisplay
+    } else null
+    val fxGain = if (showAttribution) {
+        (dashboard.totalUnrealizedFxGainDisplay ?: 0.0) + dashboard.totalRealizedFxGainDisplay
+    } else null
+    val (assetPct, fxPct) = if (showAttribution && assetGain != null && fxGain != null) {
+        if (activeReturnMode == ReturnCalculationMode.TWR && useLiveTwrHeadline) {
+            PortfolioRepository.computeProportionalTwrBreakdown(
+                headlineTwrPct = headlineGainPct,
+                totalPnl = combinedTotal,
+                assetPnl = assetGain,
+                fxPnl = fxGain
+            )
+        } else if (combinedCostDenom > 0.0) {
+            ((assetGain / combinedCostDenom) * 100.0) to ((fxGain / combinedCostDenom) * 100.0)
+        } else {
+            null to null
+        }
+    } else {
+        null to null
+    }
+
+    return OverviewHeroPnlSnapshot(
+        totalGainDisplay = combinedTotal,
+        headlineGainPercent = headlineGainPct,
+        assetGainDisplay = assetGain,
+        fxGainDisplay = fxGain,
+        assetGainPercent = assetPct,
+        fxGainPercent = fxPct,
+        isWindowScopedTwr = isWindowScopedTwr,
+        includesRealized = kotlin.math.abs(dashboard.totalRealizedGainDisplay) > 0.005
+    )
 }
 
 internal fun resolveOverviewHeroTwrPercent(

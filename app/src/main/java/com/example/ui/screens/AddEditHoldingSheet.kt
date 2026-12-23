@@ -654,6 +654,25 @@ fun AddEditHoldingSheet(
                 )
             }
 
+            val availableCashBalance = remember(existingHoldings, effectiveBuyCurrency) {
+                existingHoldings
+                    .filter {
+                        it.holding.assetClass == AssetClass.CASH &&
+                            it.holding.nativeCurrency.equals(effectiveBuyCurrency, ignoreCase = true)
+                    }
+                    .sumOf { it.holding.quantity }
+            }
+            val enteredQtyVal = quantityText.toDoubleOrNull() ?: 0.0
+            val enteredCostVal = avgCostText.toDoubleOrNull() ?: 0.0
+            val purchaseCostNative = enteredQtyVal * enteredCostVal
+            val cashDeductionError = if (!isEditing && assetClass != AssetClass.CASH && deductFromCash) {
+                PortfolioRepository.validateCashDeduction(
+                    availableCash = availableCashBalance,
+                    requiredAmount = purchaseCostNative,
+                    currencyCode = effectiveBuyCurrency
+                )
+            } else null
+
             if (!isEditing && assetClass != AssetClass.CASH) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -670,26 +689,32 @@ fun AddEditHoldingSheet(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Deduct from ${nativeCurrency.ifBlank { "USD" }} Cash",
+                                text = "Deduct from $effectiveBuyCurrency Cash",
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
+                            val cashSubtitle = when {
+                                availableCashBalance <= 1e-8 ->
+                                    "No CASH-$effectiveBuyCurrency balance available"
+                                deductFromCash && isForeignToDisplay ->
+                                    "Available: ${CurrencyFormatter.formatAmount(availableCashBalance, effectiveBuyCurrency)} · Uses blended FX basis"
+                                else ->
+                                    "Available: ${CurrencyFormatter.formatAmount(availableCashBalance, effectiveBuyCurrency)}"
+                            }
                             Text(
-                                text = if (deductFromCash && isForeignToDisplay) {
-                                    "Uses your CASH-$effectiveBuyCurrency blended FX cost basis"
-                                } else {
-                                    "Deduct purchase cost from CASH-${nativeCurrency.ifBlank { "USD" }.uppercase()}"
-                                },
+                                text = cashSubtitle,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = if (cashDeductionError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Switch(
                             checked = deductFromCash,
+                            enabled = availableCashBalance > 1e-8 || deductFromCash,
                             onCheckedChange = {
                                 deductFromCash = it
                                 if (it) customFxText = ""
+                                validationError = null
                             }
                         )
                     }
@@ -750,7 +775,7 @@ fun AddEditHoldingSheet(
                 )
             }
 
-            validationError?.let { error ->
+            (cashDeductionError ?: validationError)?.let { error ->
                 Text(
                     text = error,
                     style = MaterialTheme.typography.bodyMedium,
@@ -769,6 +794,7 @@ fun AddEditHoldingSheet(
                     when {
                         cleanSymbol.isBlank() -> validationError = "Please enter a ticker symbol."
                         qty == null || qty <= 0.0 -> validationError = "Please enter a positive quantity."
+                        cashDeductionError != null -> validationError = cashDeductionError
                         else -> {
                             val resolvedName = assetName.trim().ifBlank {
                                 searchSuggestions.firstOrNull { it.symbol.equals(cleanSymbol, ignoreCase = true) }?.name
@@ -804,6 +830,7 @@ fun AddEditHoldingSheet(
                         }
                     }
                 },
+                enabled = cashDeductionError == null,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)

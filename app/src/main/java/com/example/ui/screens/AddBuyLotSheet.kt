@@ -63,7 +63,8 @@ fun AddBuyLotSheet(
     onConfirmBuy: (addedQuantity: Double, buyPricePerUnit: Double?, deductFromCash: Boolean, buyDateMillis: Long?, customFxRateToDisplay: Double?) -> Unit,
     onDismiss: () -> Unit,
     liveRatesPerUsd: Map<String, Double> = emptyMap(),
-    historicalFxRatesPerUsd: Map<String, List<HistoricalPoint>> = emptyMap()
+    historicalFxRatesPerUsd: Map<String, List<HistoricalPoint>> = emptyMap(),
+    availableCashBalance: Double = 0.0
 ) {
     BackHandler(onBack = onDismiss)
 
@@ -87,6 +88,15 @@ fun AddBuyLotSheet(
 
     val addedQty = addedQtyText.toDoubleOrNull() ?: 0.0
     val buyPrice = buyPriceText.toDoubleOrNull()
+    val effectiveUnitPrice = if (isCash) 1.0 else (buyPrice ?: holding.averageCostPerUnit ?: 0.0)
+    val purchaseCostNative = addedQty * effectiveUnitPrice
+    val cashDeductionError = if (!isCash && deductFromCash) {
+        PortfolioRepository.validateCashDeduction(
+            availableCash = availableCashBalance,
+            requiredAmount = purchaseCostNative,
+            currencyCode = holding.nativeCurrency
+        )
+    } else null
     val projectedQty = holding.quantity + addedQty
     val projectedAvgCost = if (isCash) {
         null
@@ -241,21 +251,27 @@ fun AddBuyLotSheet(
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
+                            val cashSubtitle = when {
+                                availableCashBalance <= 1e-8 ->
+                                    "No CASH-${holding.nativeCurrency.uppercase()} balance available"
+                                deductFromCash && !holding.nativeCurrency.equals(displayCurrency.code, ignoreCase = true) ->
+                                    "Available: ${CurrencyFormatter.formatAmount(availableCashBalance, holding.nativeCurrency)} · Uses blended FX basis"
+                                else ->
+                                    "Available: ${CurrencyFormatter.formatAmount(availableCashBalance, holding.nativeCurrency)}"
+                            }
                             Text(
-                                text = if (deductFromCash && !holding.nativeCurrency.equals(displayCurrency.code, ignoreCase = true)) {
-                                    "Uses your CASH-${holding.nativeCurrency.uppercase()} blended FX cost basis"
-                                } else {
-                                    "Deduct purchase cost from CASH-${holding.nativeCurrency.uppercase()}"
-                                },
+                                text = cashSubtitle,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = if (cashDeductionError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Switch(
                             checked = deductFromCash,
+                            enabled = availableCashBalance > 1e-8 || deductFromCash,
                             onCheckedChange = {
                                 deductFromCash = it
                                 if (it) customFxText = ""
+                                validationError = null
                             }
                         )
                     }
@@ -447,7 +463,7 @@ fun AddBuyLotSheet(
                 }
             }
 
-            validationError?.let { err ->
+            (cashDeductionError ?: validationError)?.let { err ->
                 Text(
                     text = err,
                     style = MaterialTheme.typography.bodyMedium,
@@ -458,10 +474,10 @@ fun AddBuyLotSheet(
             Button(
                 onClick = {
                     val qty = addedQtyText.toDoubleOrNull()
-                    if (qty == null || qty <= 0.0) {
-                        validationError = "Please enter a positive quantity to add."
-                    } else {
-                        onConfirmBuy(
+                    when {
+                        qty == null || qty <= 0.0 -> validationError = "Please enter a positive quantity to add."
+                        cashDeductionError != null -> validationError = cashDeductionError
+                        else -> onConfirmBuy(
                             qty,
                             buyPriceText.toDoubleOrNull(),
                             deductFromCash,
@@ -470,6 +486,7 @@ fun AddBuyLotSheet(
                         )
                     }
                 },
+                enabled = cashDeductionError == null,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)

@@ -491,6 +491,7 @@ fun ValorisApp(
                                         onSelectDisplayCurrency = viewModel::setDisplayCurrency,
                                         onToggleCompactNumbers = viewModel::setUseCompactNumbers,
                                         onToggleShowPnlOnCards = viewModel::setShowPnlOnCards,
+                                        onToggleIncludeRealizedPnlInOverview = viewModel::setIncludeRealizedPnlInOverview,
                                         onSelectReturnCalculationMode = viewModel::setReturnCalculationMode,
                                         onToggleExtendedHoursPrice = viewModel::setShowExtendedHoursPrice,
                                         onSelectOverviewGraphMode = viewModel::setOverviewGraphMode,
@@ -566,11 +567,20 @@ fun ValorisApp(
                                     val liveRatesPerUsd = remember(readyState.dashboard) {
                                         CurrencyFormatter.buildRatesPerUsdMap(readyState.dashboard)
                                     }
+                                    val availableCashBalance = remember(readyState.dashboard.valuedHoldings, target.holding.nativeCurrency) {
+                                        readyState.dashboard.valuedHoldings
+                                            .filter {
+                                                it.holding.assetClass == AssetClass.CASH &&
+                                                    it.holding.nativeCurrency.equals(target.holding.nativeCurrency, ignoreCase = true)
+                                            }
+                                            .sumOf { it.holding.quantity }
+                                    }
                                     AddBuyLotSheet(
                                         target = target,
                                         displayCurrency = readyState.dashboard.displayCurrency,
                                         liveRatesPerUsd = liveRatesPerUsd,
                                         historicalFxRatesPerUsd = historicalFxRatesPerUsd,
+                                        availableCashBalance = availableCashBalance,
                                         onConfirmBuy = { addedQty, buyPrice, deductFromCash, buyDate, customFx ->
                                             viewModel.addBuyToHolding(
                                                 holdingId = target.holding.id,

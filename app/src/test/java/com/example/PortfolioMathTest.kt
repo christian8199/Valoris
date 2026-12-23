@@ -4713,4 +4713,496 @@ class PortfolioMathTest {
         assertEquals(250_000.0, eurCard.unrealizedFxGainDisplay!!, 0.01)
         assertEquals(1_000_000.0, dash.totalUnrealizedGainDisplay!!, 0.01)
     }
+
+    @Test
+    fun overview_hero_pnl_toggle_includes_realized_without_double_counting_settled_cash() {
+        val movementEmpty = com.example.domain.model.PortfolioMovementData(isLoading = false)
+        val baseDashboard = com.example.domain.model.PortfolioDashboardData(
+            displayCurrency = com.example.domain.model.SupportedCurrency.IDR,
+            isBalanceHidden = false,
+            refreshInterval = com.example.domain.model.RefreshInterval.FIFTEEN_MINUTES,
+            themeMode = com.example.domain.model.ThemeMode.SYSTEM,
+            useCompactNumbers = false,
+            showPnlOnCards = true,
+            returnCalculationMode = com.example.domain.model.ReturnCalculationMode.COST,
+            includeRealizedPnlInOverview = false,
+            totalValueDisplay = 16_500_000.0,
+            dayChangeDisplay = 0.0,
+            dayChangePercent = 0.0,
+            totalUnrealizedGainDisplay = 1_500_000.0,
+            totalUnrealizedGainPercent = 10.0,
+            totalUnrealizedAssetGainDisplay = 1_200_000.0,
+            totalUnrealizedFxGainDisplay = 300_000.0,
+            totalUnrealizedAssetGainPercent = 8.0,
+            totalUnrealizedFxGainPercent = 2.0,
+            totalOpenCostBasisDisplay = 15_000_000.0,
+            totalRealizedGainDisplay = 500_000.0,
+            totalRealizedAssetGainDisplay = 400_000.0,
+            totalRealizedFxGainDisplay = 100_000.0,
+            totalRealizedCostBasisDisplay = 10_000_000.0,
+            settledForeignCashCostDisplay = 5_000_000.0,
+            hasForeignRealized = true,
+            valuedHoldings = emptyList(),
+            allocationSlices = emptyList(),
+            fxRatesList = emptyList(),
+            usdToDisplayRate = 16_000.0,
+            trendValuesDisplay = emptyList(),
+            lastSyncEpoch = null,
+            fxSourceLabel = "Frankfurter",
+            hasStaleQuotes = false
+        )
+
+        // Default (false): strictly unrealized
+        val unrealOnly = com.example.ui.screens.resolveOverviewHeroPnl(baseDashboard, movementEmpty)!!
+        assertEquals(false, unrealOnly.includesRealized)
+        assertEquals(1_500_000.0, unrealOnly.totalGainDisplay, 0.01)
+        assertEquals(10.0, unrealOnly.headlineGainPercent!!, 0.01)
+        assertEquals(1_200_000.0, unrealOnly.assetGainDisplay!!, 0.01)
+        assertEquals(300_000.0, unrealOnly.fxGainDisplay!!, 0.01)
+
+        // Enabled (true): combines unrealized + realized, denom = 15M + 10M - 5M = 20M
+        val combined = com.example.ui.screens.resolveOverviewHeroPnl(
+            baseDashboard.copy(includeRealizedPnlInOverview = true),
+            movementEmpty
+        )!!
+        assertEquals(true, combined.includesRealized)
+        assertEquals(2_000_000.0, combined.totalGainDisplay, 0.01)
+        assertEquals(10.0, combined.headlineGainPercent!!, 0.01)
+        assertEquals(1_600_000.0, combined.assetGainDisplay!!, 0.01)
+        assertEquals(400_000.0, combined.fxGainDisplay!!, 0.01)
+        assertEquals(8.0, combined.assetGainPercent!!, 0.01)
+        assertEquals(2.0, combined.fxGainPercent!!, 0.01)
+
+        // Full exit (no open unrealized position, only realized P&L)
+        val fullExitDashboard = baseDashboard.copy(
+            includeRealizedPnlInOverview = false,
+            totalValueDisplay = 0.0,
+            totalUnrealizedGainDisplay = null,
+            totalUnrealizedGainPercent = null,
+            totalUnrealizedAssetGainDisplay = null,
+            totalUnrealizedFxGainDisplay = null,
+            totalUnrealizedAssetGainPercent = null,
+            totalUnrealizedFxGainPercent = null,
+            totalOpenCostBasisDisplay = 0.0,
+            totalRealizedGainDisplay = 2_000_000.0,
+            totalRealizedAssetGainDisplay = 1_500_000.0,
+            totalRealizedFxGainDisplay = 500_000.0,
+            totalRealizedCostBasisDisplay = 10_000_000.0,
+            settledForeignCashCostDisplay = 0.0,
+            hasForeignRealized = true
+        )
+        assertNull(com.example.ui.screens.resolveOverviewHeroPnl(fullExitDashboard, movementEmpty))
+        val fullExitCombined = com.example.ui.screens.resolveOverviewHeroPnl(
+            fullExitDashboard.copy(includeRealizedPnlInOverview = true),
+            movementEmpty
+        )!!
+        assertEquals(true, fullExitCombined.includesRealized)
+        assertEquals(2_000_000.0, fullExitCombined.totalGainDisplay, 0.01)
+        assertEquals(20.0, fullExitCombined.headlineGainPercent!!, 0.01)
+        assertEquals(15.0, fullExitCombined.assetGainPercent!!, 0.01)
+        assertEquals(5.0, fullExitCombined.fxGainPercent!!, 0.01)
+    }
+
+    @Test
+    fun backup_preferences_preserves_include_realized_pnl_in_overview() {
+        val defaultBackup = com.example.data.backup.BackupPreferences()
+        assertEquals(false, defaultBackup.includeRealizedPnlInOverview)
+
+        val prefs = com.example.data.local.UserPreferences(includeRealizedPnlInOverview = true)
+        val mapped = com.example.data.backup.BackupPreferences.fromUserPreferences(prefs)
+        assertEquals(true, mapped.includeRealizedPnlInOverview)
+    }
+
+    @Test
+    fun twr_cash_funded_foreign_buy_matches_movement_without_phantom_fx_flow() {
+        val daySec = 86_400L
+        val b0 = 20_000L * daySec
+        val b1 = b0 + daySec
+        val b2 = b0 + 2 * daySec
+        val nowMs = b2 * 1000L
+
+        val historicalFx = mapOf(
+            "IDR" to listOf(
+                com.example.domain.model.HistoricalPoint(b0, 15_000.0),
+                com.example.domain.model.HistoricalPoint(b1, 16_000.0),
+                com.example.domain.model.HistoricalPoint(b2, 16_500.0)
+            )
+        )
+        val fxEntities = listOf(
+            com.example.data.local.FxRateEntity("USD", 1.0, "Frankfurter", nowMs),
+            com.example.data.local.FxRateEntity("IDR", 16_500.0, "Frankfurter", nowMs)
+        )
+        val vtHolding = com.example.data.local.HoldingEntity(
+            id = 10L,
+            symbol = "VT",
+            name = "Vanguard Total World ETF",
+            assetClass = com.example.domain.model.AssetClass.ETF.name,
+            quantity = 10.0,
+            unitType = UnitType.SHARES.name,
+            averageCostPerUnit = 100.0,
+            nativeCurrency = "USD",
+            manualPriceOverride = null,
+            accountLabel = "Broker",
+            buyDateMillis = b1 * 1000L,
+            updatedAt = nowMs
+        )
+        val vtQuote = com.example.data.local.CachedQuoteEntity(
+            symbol = "VT",
+            displayName = "Vanguard Total World ETF",
+            priceNative = 110.0,
+            previousCloseNative = 110.0,
+            dayChangePercent = 0.0,
+            currency = "USD",
+            marketState = "REGULAR",
+            sparklineCsv = "",
+            fetchedAt = nowMs
+        )
+        val txs = listOf(
+            com.example.data.local.TransactionEntity(
+                id = 1L,
+                holdingId = 1L,
+                symbol = "CASH-USD",
+                assetName = "US Dollar Cash",
+                assetClass = com.example.domain.model.AssetClass.CASH.name,
+                type = com.example.domain.model.TransactionType.BUY.name,
+                quantity = 1_000.0,
+                unitType = UnitType.CURRENCY_UNIT.name,
+                unitPriceNative = 1.0,
+                totalAmountNative = 1_000.0,
+                nativeCurrency = "USD",
+                timestampMillis = b0 * 1000L,
+                note = "Cash deposit"
+            ),
+            com.example.data.local.TransactionEntity(
+                id = 2L,
+                holdingId = 1L,
+                symbol = "CASH-USD",
+                assetName = "US Dollar Cash",
+                assetClass = com.example.domain.model.AssetClass.CASH.name,
+                type = com.example.domain.model.TransactionType.SELL.name,
+                quantity = 1_000.0,
+                unitType = UnitType.CURRENCY_UNIT.name,
+                unitPriceNative = 1.0,
+                totalAmountNative = 1_000.0,
+                nativeCurrency = "USD",
+                timestampMillis = b1 * 1000L,
+                note = "Moved to buy VT",
+                linkGroupId = "buy-vt-1"
+            ),
+            com.example.data.local.TransactionEntity(
+                id = 3L,
+                holdingId = 10L,
+                symbol = "VT",
+                assetName = "Vanguard Total World ETF",
+                assetClass = com.example.domain.model.AssetClass.ETF.name,
+                type = com.example.domain.model.TransactionType.BUY.name,
+                quantity = 10.0,
+                unitType = UnitType.SHARES.name,
+                unitPriceNative = 100.0,
+                totalAmountNative = 1_000.0,
+                nativeCurrency = "USD",
+                counterCurrency = "IDR",
+                counterAmount = 15_000_000.0,
+                timestampMillis = b1 * 1000L,
+                note = "Buy lot (from CASH-USD)",
+                linkGroupId = "buy-vt-1"
+            )
+        )
+
+        val dashTwr = PortfolioRepository.buildDashboardData(
+            holdingEntities = listOf(vtHolding),
+            quoteEntities = listOf(vtQuote),
+            fxEntities = fxEntities,
+            transactionEntities = txs,
+            prefs = com.example.data.local.UserPreferences(
+                displayCurrency = com.example.domain.model.SupportedCurrency.IDR,
+                returnCalculationMode = com.example.domain.model.ReturnCalculationMode.TWR
+            ),
+            nowMillis = nowMs,
+            historicalFxRatesPerUsdOverride = historicalFx
+        )
+        val movementTwr = PortfolioRepository.computeDualMovementTimelines(
+            buckets = listOf(b0, b1, b2),
+            bucketSeconds = daySec,
+            nowMillis = nowMs,
+            transactions = txs.map { it.toDomain() },
+            currentHoldings = listOf(vtHolding.toDomain()),
+            historicalPricesBySymbol = mapOf(
+                "VT" to listOf(
+                    com.example.domain.model.HistoricalPoint(b1, 100.0),
+                    com.example.domain.model.HistoricalPoint(b2, 110.0)
+                )
+            ),
+            cachedQuotePriceBySymbol = mapOf("VT" to 110.0),
+            effectiveCurrencyBySymbol = mapOf("VT" to "USD", "CASH-USD" to "USD"),
+            fxRates = mapOf("USD" to 1.0, "IDR" to 16_500.0),
+            displayCurrency = com.example.domain.model.SupportedCurrency.IDR,
+            respectBuyDates = true,
+            returnCalculationMode = com.example.domain.model.ReturnCalculationMode.TWR,
+            historicalFxRatesPerUsd = historicalFx
+        )
+        // True TWR = (1,100 * 16,500) / (1,000 * 15,000) - 1 = 21.0%
+        assertEquals(21.0, dashTwr.totalUnrealizedGainPercent!!, 0.05)
+        assertEquals(21.0, movementTwr.latestReturnPercent, 0.05)
+    }
+
+    @Test
+    fun mwr_partial_sell_into_foreign_cash_does_not_double_count_proceeds() {
+        val daySec = 86_400L
+        val b0 = 20_000L * daySec
+        val b1 = b0 + daySec
+        val b2 = b0 + 2 * daySec
+        val nowMs = b2 * 1000L
+
+        val historicalFx = mapOf(
+            "IDR" to listOf(
+                com.example.domain.model.HistoricalPoint(b0, 15_000.0),
+                com.example.domain.model.HistoricalPoint(b1, 16_000.0),
+                com.example.domain.model.HistoricalPoint(b2, 16_500.0)
+            )
+        )
+        val fxEntities = listOf(
+            com.example.data.local.FxRateEntity("USD", 1.0, "Frankfurter", nowMs),
+            com.example.data.local.FxRateEntity("IDR", 16_500.0, "Frankfurter", nowMs)
+        )
+        val vtHolding = com.example.data.local.HoldingEntity(
+            id = 1L,
+            symbol = "VT",
+            name = "Vanguard Total World ETF",
+            assetClass = com.example.domain.model.AssetClass.ETF.name,
+            quantity = 1.0,
+            unitType = UnitType.SHARES.name,
+            averageCostPerUnit = 500.0,
+            nativeCurrency = "USD",
+            manualPriceOverride = null,
+            accountLabel = "Broker",
+            buyDateMillis = b0 * 1000L,
+            updatedAt = nowMs
+        )
+        val cashUsdHolding = com.example.data.local.HoldingEntity(
+            id = 2L,
+            symbol = "CASH-USD",
+            name = "US Dollar Cash",
+            assetClass = com.example.domain.model.AssetClass.CASH.name,
+            quantity = 1_000.0,
+            unitType = UnitType.CURRENCY_UNIT.name,
+            averageCostPerUnit = null,
+            nativeCurrency = "USD",
+            manualPriceOverride = null,
+            accountLabel = "Sale Proceeds",
+            buyDateMillis = b1 * 1000L,
+            updatedAt = nowMs
+        )
+        val vtQuote = com.example.data.local.CachedQuoteEntity(
+            symbol = "VT",
+            displayName = "Vanguard Total World ETF",
+            priceNative = 1_000.0,
+            previousCloseNative = 1_000.0,
+            dayChangePercent = 0.0,
+            currency = "USD",
+            marketState = "REGULAR",
+            sparklineCsv = "",
+            fetchedAt = nowMs
+        )
+        val txs = listOf(
+            com.example.data.local.TransactionEntity(
+                id = 1L,
+                holdingId = 1L,
+                symbol = "VT",
+                assetName = "Vanguard Total World ETF",
+                assetClass = com.example.domain.model.AssetClass.ETF.name,
+                type = com.example.domain.model.TransactionType.BUY.name,
+                quantity = 2.0,
+                unitType = UnitType.SHARES.name,
+                unitPriceNative = 500.0,
+                totalAmountNative = 1_000.0,
+                nativeCurrency = "USD",
+                timestampMillis = b0 * 1000L
+            ),
+            com.example.data.local.TransactionEntity(
+                id = 2L,
+                holdingId = 1L,
+                symbol = "VT",
+                assetName = "Vanguard Total World ETF",
+                assetClass = com.example.domain.model.AssetClass.ETF.name,
+                type = com.example.domain.model.TransactionType.SELL.name,
+                quantity = 1.0,
+                unitType = UnitType.SHARES.name,
+                unitPriceNative = 1_000.0,
+                totalAmountNative = 1_000.0,
+                nativeCurrency = "USD",
+                realizedPnlNative = 500.0,
+                depositedToCash = true,
+                timestampMillis = b1 * 1000L
+            )
+        )
+
+        val dashMwr = PortfolioRepository.buildDashboardData(
+            holdingEntities = listOf(vtHolding, cashUsdHolding),
+            quoteEntities = listOf(vtQuote),
+            fxEntities = fxEntities,
+            transactionEntities = txs,
+            prefs = com.example.data.local.UserPreferences(
+                displayCurrency = com.example.domain.model.SupportedCurrency.IDR,
+                returnCalculationMode = com.example.domain.model.ReturnCalculationMode.MWR
+            ),
+            nowMillis = nowMs,
+            historicalFxRatesPerUsdOverride = historicalFx
+        )
+        val movementMwr = PortfolioRepository.computeDualMovementTimelines(
+            buckets = listOf(b0, b1, b2),
+            bucketSeconds = daySec,
+            nowMillis = nowMs,
+            transactions = txs.map { it.toDomain() },
+            currentHoldings = listOf(vtHolding.toDomain(), cashUsdHolding.toDomain()),
+            historicalPricesBySymbol = mapOf(
+                "VT" to listOf(
+                    com.example.domain.model.HistoricalPoint(b0, 500.0),
+                    com.example.domain.model.HistoricalPoint(b1, 1_000.0),
+                    com.example.domain.model.HistoricalPoint(b2, 1_000.0)
+                )
+            ),
+            cachedQuotePriceBySymbol = mapOf("VT" to 1_000.0),
+            effectiveCurrencyBySymbol = mapOf("VT" to "USD", "CASH-USD" to "USD"),
+            fxRates = mapOf("USD" to 1.0, "IDR" to 16_500.0),
+            displayCurrency = com.example.domain.model.SupportedCurrency.IDR,
+            respectBuyDates = true,
+            returnCalculationMode = com.example.domain.model.ReturnCalculationMode.MWR,
+            historicalFxRatesPerUsd = historicalFx
+        )
+        // Put in 15M IDR; end with 16.5M VT + 16.5M CASH-USD = 33M IDR => +120.0%
+        assertEquals(120.0, dashMwr.totalUnrealizedGainPercent!!, 0.05)
+        assertEquals(120.0, movementMwr.latestReturnPercent, 0.05)
+    }
+
+    @Test
+    fun compute_history_summary_matches_legacy_null_holding_id_buy_with_newer_sell() {
+        val dayMs = 86_400_000L
+        val txs = listOf(
+            com.example.data.local.TransactionEntity(
+                id = 1L,
+                holdingId = null,
+                symbol = "AAPL",
+                assetName = "Apple",
+                assetClass = com.example.domain.model.AssetClass.STOCK.name,
+                type = com.example.domain.model.TransactionType.BUY.name,
+                quantity = 10.0,
+                unitType = UnitType.SHARES.name,
+                unitPriceNative = 100.0,
+                totalAmountNative = 1_000.0,
+                nativeCurrency = "USD",
+                timestampMillis = 1_000L * dayMs
+            ),
+            com.example.data.local.TransactionEntity(
+                id = 2L,
+                holdingId = 7L,
+                symbol = "AAPL",
+                assetName = "Apple",
+                assetClass = com.example.domain.model.AssetClass.STOCK.name,
+                type = com.example.domain.model.TransactionType.SELL.name,
+                quantity = 4.0,
+                unitType = UnitType.SHARES.name,
+                unitPriceNative = 150.0,
+                totalAmountNative = 600.0,
+                nativeCurrency = "USD",
+                timestampMillis = 1_005L * dayMs
+            )
+        )
+        val summary = PortfolioRepository.computeHistorySummary(
+            entities = txs,
+            fxRates = mapOf("USD" to 1.0),
+            historicalFxRatesPerUsd = emptyMap(),
+            displayCode = "USD",
+            holdingIdBySymbol = mapOf("AAPL" to 7L)
+        )
+        assertEquals(200.0, summary.totalRealizedPnlDisplay, 0.01)
+        assertEquals(400.0, summary.totalRealizedCostBasisDisplay, 0.01)
+    }
+
+    @Test
+    fun dual_timeline_credits_deposited_cash_using_price_fallback_when_total_amount_zero() {
+        val daySec = 86_400L
+        val b0 = 20_000L * daySec
+        val b1 = b0 + daySec
+        val nowMs = b1 * 1000L
+        val txs = listOf(
+            com.example.domain.model.AssetTransaction(
+                id = 1L,
+                holdingId = 1L,
+                symbol = "VT",
+                assetName = "VT",
+                assetClass = com.example.domain.model.AssetClass.ETF,
+                type = com.example.domain.model.TransactionType.BUY,
+                quantity = 1.0,
+                unitType = UnitType.SHARES,
+                unitPriceNative = 100.0,
+                totalAmountNative = 0.0,
+                nativeCurrency = "USD",
+                timestampMillis = b0 * 1000L
+            ),
+            com.example.domain.model.AssetTransaction(
+                id = 2L,
+                holdingId = 1L,
+                symbol = "VT",
+                assetName = "VT",
+                assetClass = com.example.domain.model.AssetClass.ETF,
+                type = com.example.domain.model.TransactionType.SELL,
+                quantity = 1.0,
+                unitType = UnitType.SHARES,
+                unitPriceNative = 120.0,
+                totalAmountNative = 0.0,
+                nativeCurrency = "USD",
+                depositedToCash = true,
+                timestampMillis = b1 * 1000L
+            )
+        )
+        val result = PortfolioRepository.computeDualMovementTimelines(
+            buckets = listOf(b0, b1),
+            bucketSeconds = daySec,
+            nowMillis = nowMs,
+            transactions = txs,
+            currentHoldings = emptyList(),
+            historicalPricesBySymbol = emptyMap(),
+            cachedQuotePriceBySymbol = mapOf("VT" to 120.0),
+            effectiveCurrencyBySymbol = mapOf("VT" to "USD"),
+            fxRates = mapOf("USD" to 1.0),
+            displayCurrency = com.example.domain.model.SupportedCurrency.USD,
+            respectBuyDates = true
+        )
+        assertEquals(120.0, result.totalTimeline.last().value, 0.01)
+        assertEquals(20.0, result.latestRealizedPnlDisplay, 0.01)
+    }
+
+    @Test
+    fun validate_cash_deduction_rejects_exceeding_available_balance() {
+        assertNull(
+            PortfolioRepository.validateCashDeduction(
+                availableCash = 500.0,
+                requiredAmount = 500.0,
+                currencyCode = "USD"
+            )
+        )
+        assertNull(
+            PortfolioRepository.validateCashDeduction(
+                availableCash = 500.0,
+                requiredAmount = 250.0,
+                currencyCode = "USD"
+            )
+        )
+        val noBalanceErr = PortfolioRepository.validateCashDeduction(
+            availableCash = 0.0,
+            requiredAmount = 100.0,
+            currencyCode = "USD"
+        )
+        assertTrue(noBalanceErr != null && noBalanceErr.contains("No USD cash balance"))
+
+        val insufficientErr = PortfolioRepository.validateCashDeduction(
+            availableCash = 500.0,
+            requiredAmount = 500.01,
+            currencyCode = "USD"
+        )
+        assertTrue(insufficientErr != null && insufficientErr.contains("Insufficient USD cash balance"))
+    }
 }
+
+

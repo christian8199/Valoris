@@ -1592,42 +1592,47 @@ class PortfolioRepository(
 
                 if (!isCash && deductFromCash && totalAmt > 0.0) {
                     val cashHolding = holdingDao.findCashHoldingByCurrency(normalized.nativeCurrency)
-                    if (cashHolding != null && cashHolding.quantity > 1e-8) {
-                        cashPurchaseLinkId = java.util.UUID.randomUUID().toString()
-                        wasCashFunded = true
-                        val deductedQty = totalAmt.coerceAtMost(cashHolding.quantity)
-                        if (!normalized.nativeCurrency.equals(displayCode, ignoreCase = true)) {
-                            carriedCashCostDisplay = computeCashFundedCounterCost(
-                                cashHolding = cashHolding,
-                                totalPurchaseNative = totalAmt,
-                                deductedNative = deductedQty,
-                                displayCode = displayCode,
-                                tradeTimestampMillis = tradeTimestamp
-                            )
-                        }
-                        val remainingCash = (cashHolding.quantity - totalAmt).coerceAtLeast(0.0)
-                        holdingDao.upsertHolding(cashHolding.copy(quantity = remainingCash, updatedAt = now))
-                        transactionDao.insertTransaction(
-                            TransactionEntity(
-                                holdingId = cashHolding.id,
-                                symbol = cashHolding.symbol,
-                                assetName = cashHolding.name,
-                                assetClass = AssetClass.CASH.name,
-                                type = TransactionType.SELL.name,
-                                quantity = deductedQty,
-                                unitType = UnitType.CURRENCY_UNIT.name,
-                                unitPriceNative = 1.0,
-                                totalAmountNative = deductedQty,
-                                nativeCurrency = cashHolding.nativeCurrency,
-                                realizedPnlNative = null,
-                                depositedToCash = false,
-                                timestampMillis = tradeTimestamp,
-                                note = "Moved to buy ${normalized.symbol}",
-                                linkGroupId = cashPurchaseLinkId
-                            )
+                    val availableCash = cashHolding?.quantity ?: 0.0
+                    validateCashDeduction(
+                        availableCash = availableCash,
+                        requiredAmount = totalAmt,
+                        currencyCode = normalized.nativeCurrency
+                    )?.let { throw IllegalArgumentException(it) }
+                    val validCashHolding = cashHolding!!
+                    cashPurchaseLinkId = java.util.UUID.randomUUID().toString()
+                    wasCashFunded = true
+                    val deductedQty = totalAmt.coerceAtMost(validCashHolding.quantity)
+                    if (!normalized.nativeCurrency.equals(displayCode, ignoreCase = true)) {
+                        carriedCashCostDisplay = computeCashFundedCounterCost(
+                            cashHolding = validCashHolding,
+                            totalPurchaseNative = totalAmt,
+                            deductedNative = deductedQty,
+                            displayCode = displayCode,
+                            tradeTimestampMillis = tradeTimestamp
                         )
-                        deductedCashSymbol = cashHolding.symbol
                     }
+                    val remainingCash = (validCashHolding.quantity - deductedQty).coerceAtLeast(0.0)
+                    holdingDao.upsertHolding(validCashHolding.copy(quantity = remainingCash, updatedAt = now))
+                    transactionDao.insertTransaction(
+                        TransactionEntity(
+                            holdingId = validCashHolding.id,
+                            symbol = validCashHolding.symbol,
+                            assetName = validCashHolding.name,
+                            assetClass = AssetClass.CASH.name,
+                            type = TransactionType.SELL.name,
+                            quantity = deductedQty,
+                            unitType = UnitType.CURRENCY_UNIT.name,
+                            unitPriceNative = 1.0,
+                            totalAmountNative = deductedQty,
+                            nativeCurrency = validCashHolding.nativeCurrency,
+                            realizedPnlNative = null,
+                            depositedToCash = false,
+                            timestampMillis = tradeTimestamp,
+                            note = "Moved to buy ${normalized.symbol}",
+                            linkGroupId = cashPurchaseLinkId
+                        )
+                    )
+                    deductedCashSymbol = validCashHolding.symbol
                 }
 
                 val effectiveCounterAmount = when {
@@ -1691,6 +1696,11 @@ class PortfolioRepository(
                                 val oldDeducted = linkedCashSell.quantity.coerceAtLeast(0.0)
                                 val newDeducted = if (cashHolding != null) {
                                     val restoredCash = cashHolding.quantity + oldDeducted
+                                    validateCashDeduction(
+                                        availableCash = restoredCash,
+                                        requiredAmount = totalAmt,
+                                        currencyCode = normalized.nativeCurrency
+                                    )?.let { throw IllegalArgumentException(it) }
                                     val cappedDeduct = totalAmt.coerceAtMost(restoredCash).coerceAtLeast(0.0)
                                     val newCashQty = (restoredCash - cappedDeduct).coerceAtLeast(0.0)
                                     holdingDao.upsertHolding(cashHolding.copy(quantity = newCashQty, updatedAt = now))
@@ -1966,41 +1976,46 @@ class PortfolioRepository(
 
             if (!isCash && deductFromCash && totalAmt > 0.0) {
                 val cashHolding = holdingDao.findCashHoldingByCurrency(existing.nativeCurrency)
-                if (cashHolding != null && cashHolding.quantity > 1e-8) {
-                    cashPurchaseLinkId = java.util.UUID.randomUUID().toString()
-                    val deductedQty = totalAmt.coerceAtMost(cashHolding.quantity)
-                    if (!existing.nativeCurrency.equals(displayCode, ignoreCase = true)) {
-                        carriedCashCostDisplay = computeCashFundedCounterCost(
-                            cashHolding = cashHolding,
-                            totalPurchaseNative = totalAmt,
-                            deductedNative = deductedQty,
-                            displayCode = displayCode,
-                            tradeTimestampMillis = tradeTimestamp
-                        )
-                    }
-                    val remainingCash = (cashHolding.quantity - totalAmt).coerceAtLeast(0.0)
-                    holdingDao.upsertHolding(cashHolding.copy(quantity = remainingCash, updatedAt = System.currentTimeMillis()))
-                    transactionDao.insertTransaction(
-                        TransactionEntity(
-                            holdingId = cashHolding.id,
-                            symbol = cashHolding.symbol,
-                            assetName = cashHolding.name,
-                            assetClass = AssetClass.CASH.name,
-                            type = TransactionType.SELL.name,
-                            quantity = deductedQty,
-                            unitType = UnitType.CURRENCY_UNIT.name,
-                            unitPriceNative = 1.0,
-                            totalAmountNative = deductedQty,
-                            nativeCurrency = cashHolding.nativeCurrency,
-                            realizedPnlNative = null,
-                            depositedToCash = false,
-                            timestampMillis = tradeTimestamp,
-                            note = "Moved to buy ${existing.symbol}",
-                            linkGroupId = cashPurchaseLinkId
-                        )
+                val availableCash = cashHolding?.quantity ?: 0.0
+                validateCashDeduction(
+                    availableCash = availableCash,
+                    requiredAmount = totalAmt,
+                    currencyCode = existing.nativeCurrency
+                )?.let { throw IllegalArgumentException(it) }
+                val validCashHolding = cashHolding!!
+                cashPurchaseLinkId = java.util.UUID.randomUUID().toString()
+                val deductedQty = totalAmt.coerceAtMost(validCashHolding.quantity)
+                if (!existing.nativeCurrency.equals(displayCode, ignoreCase = true)) {
+                    carriedCashCostDisplay = computeCashFundedCounterCost(
+                        cashHolding = validCashHolding,
+                        totalPurchaseNative = totalAmt,
+                        deductedNative = deductedQty,
+                        displayCode = displayCode,
+                        tradeTimestampMillis = tradeTimestamp
                     )
-                    deductedCashSymbol = cashHolding.symbol
                 }
+                val remainingCash = (validCashHolding.quantity - deductedQty).coerceAtLeast(0.0)
+                holdingDao.upsertHolding(validCashHolding.copy(quantity = remainingCash, updatedAt = System.currentTimeMillis()))
+                transactionDao.insertTransaction(
+                    TransactionEntity(
+                        holdingId = validCashHolding.id,
+                        symbol = validCashHolding.symbol,
+                        assetName = validCashHolding.name,
+                        assetClass = AssetClass.CASH.name,
+                        type = TransactionType.SELL.name,
+                        quantity = deductedQty,
+                        unitType = UnitType.CURRENCY_UNIT.name,
+                        unitPriceNative = 1.0,
+                        totalAmountNative = deductedQty,
+                        nativeCurrency = validCashHolding.nativeCurrency,
+                        realizedPnlNative = null,
+                        depositedToCash = false,
+                        timestampMillis = tradeTimestamp,
+                        note = "Moved to buy ${existing.symbol}",
+                        linkGroupId = cashPurchaseLinkId
+                    )
+                )
+                deductedCashSymbol = validCashHolding.symbol
             }
 
             val effectiveCounterAmount = when {
@@ -2594,6 +2609,10 @@ class PortfolioRepository(
         prefsRepo.setShowPnlOnCards(show)
     }
 
+    suspend fun setIncludeRealizedPnlInOverview(include: Boolean) {
+        prefsRepo.setIncludeRealizedPnlInOverview(include)
+    }
+
     suspend fun setReturnCalculationMode(mode: ReturnCalculationMode) {
         prefsRepo.setReturnCalculationMode(mode)
     }
@@ -2800,6 +2819,7 @@ class PortfolioRepository(
                 themeMode = ThemeMode.fromName(prefs.themeMode),
                 useCompactNumbers = prefs.useCompactNumbers,
                 showPnlOnCards = prefs.showPnlOnCards,
+                includeRealizedPnlInOverview = prefs.includeRealizedPnlInOverview,
                 useMoneyWeightedReturn = restoredReturnMode == ReturnCalculationMode.MWR,
                 returnCalculationMode = restoredReturnMode,
                 showExtendedHoursPrice = prefs.showExtendedHoursPrice,
@@ -2903,6 +2923,21 @@ class PortfolioRepository(
         private const val HISTORY_CACHE_TTL_MS = 120_000L
         private const val INDONESIAN_GOLD_HISTORY_TTL_MS = 300_000L
         private const val HIST_FX_FRANKFURTER_PREFIX = "v7_frankfurter|"
+
+        internal fun validateCashDeduction(
+            availableCash: Double,
+            requiredAmount: Double,
+            currencyCode: String
+        ): String? {
+            val cur = currencyCode.trim().uppercase(Locale.US)
+            if (availableCash <= 1e-8) {
+                return "No $cur cash balance available to deduct from."
+            }
+            if (requiredAmount > availableCash + 1e-8) {
+                return "Insufficient $cur cash balance (${CurrencyFormatter.formatAmount(availableCash, cur)} available)."
+            }
+            return null
+        }
 
         internal fun isCashPurchaseDeduction(tx: AssetTransaction): Boolean =
             tx.assetClass == AssetClass.CASH &&
@@ -3053,7 +3088,8 @@ class PortfolioRepository(
             entities: List<TransactionEntity>,
             fxRates: Map<String, Double>,
             historicalFxRatesPerUsd: Map<String, List<HistoricalPoint>>,
-            displayCode: String
+            displayCode: String,
+            holdingIdBySymbol: Map<String, Long> = emptyMap()
         ): PortfolioHistorySummary {
             val ascEntities = entities.sortedWith(compareBy<TransactionEntity> { it.timestampMillis }.thenBy { it.id })
             val openQtyByKey = HashMap<String, Double>()
@@ -3091,7 +3127,8 @@ class PortfolioRepository(
                 val key = if (tx.assetClass == AssetClass.CASH) {
                     "CASH:$curUpper"
                 } else {
-                    tx.holdingId?.let { "H:$it" } ?: "A:${tx.symbol.uppercase(Locale.US)}"
+                    val resolvedId = tx.holdingId ?: holdingIdBySymbol[tx.symbol.trim().uppercase(Locale.US)]
+                    resolvedId?.takeIf { it > 0L }?.let { "H:$it" } ?: "A:${tx.symbol.uppercase(Locale.US)}"
                 }
 
                 val totalDisplay = convertTransactionAmountToDisplay(
@@ -3438,11 +3475,17 @@ class PortfolioRepository(
                 put("USD", 1.0)
             }
 
+            val uniqueHoldingIdBySymbol = holdingEntities
+                .filter { it.assetClass != AssetClass.CASH.name && it.id > 0L }
+                .groupBy { it.symbol.trim().uppercase(Locale.US) }
+                .mapNotNull { (sym, list) -> if (list.size == 1) sym to list.first().id else null }
+                .toMap()
             val historySummary = computeHistorySummary(
                 entities = transactionEntities,
                 fxRates = ratesPerUsd,
                 historicalFxRatesPerUsd = historicalFxRatesPerUsd,
-                displayCode = displayCurrency.code
+                displayCode = displayCurrency.code,
+                holdingIdBySymbol = uniqueHoldingIdBySymbol
             )
 
             val holdings = holdingEntities.map { it.toDomain() }
@@ -3688,6 +3731,7 @@ class PortfolioRepository(
                 themeMode = prefs.themeMode,
                 useCompactNumbers = prefs.useCompactNumbers,
                 showPnlOnCards = prefs.showPnlOnCards,
+                includeRealizedPnlInOverview = prefs.includeRealizedPnlInOverview,
                 returnCalculationMode = returnMode,
                 useMoneyWeightedReturn = returnMode == ReturnCalculationMode.MWR,
                 showExtendedHoursPrice = prefs.showExtendedHoursPrice,
@@ -3706,6 +3750,13 @@ class PortfolioRepository(
                 totalUnrealizedAssetGainDisplay = totalAssetGain,
                 totalUnrealizedFxGainPercent = totalFxGainPct,
                 totalUnrealizedAssetGainPercent = totalAssetGainPct,
+                totalOpenCostBasisDisplay = totalOpenCostBasisOfTracked,
+                totalRealizedGainDisplay = historySummary.totalRealizedPnlDisplay,
+                totalRealizedAssetGainDisplay = historySummary.totalRealizedAssetPnlDisplay,
+                totalRealizedFxGainDisplay = historySummary.totalRealizedFxPnlDisplay,
+                totalRealizedCostBasisDisplay = historySummary.totalRealizedCostBasisDisplay,
+                settledForeignCashCostDisplay = historySummary.settledCashOpenCostDisplay,
+                hasForeignRealized = historySummary.hasForeignRealized,
                 valuedHoldings = valuedWithWeights,
                 allocationSlices = slices,
                 allocationChartMode = prefs.allocationChartMode,
@@ -3799,7 +3850,9 @@ class PortfolioRepository(
             var cycleBuysDisplay: Double = 0.0,
             var cycleProceedsDisplay: Double = 0.0,
             var hasTrackedCost: Boolean = false,
-            var hasTrackedDisplayCost: Boolean = false
+            var hasTrackedDisplayCost: Boolean = false,
+            val openCycleSettledForeignCostByCur: MutableMap<String, Double> = HashMap(),
+            val openCycleSettledForeignProceedsByCur: MutableMap<String, Double> = HashMap()
         )
 
         internal fun calculateHoldingTwrPercent(
@@ -4043,12 +4096,23 @@ class PortfolioRepository(
                     } else {
                         tx.quantity * tx.unitPriceNative
                     }
-                    val amtDisp = convertTransactionAmountToDisplay(
-                        tx = tx.copy(nativeCurrency = cur, totalAmountNative = amtNative),
-                        displayCurrencyCode = displayCurrency.code,
-                        historicalFxRatesPerUsd = historicalFxRatesPerUsd,
-                        fallbackRatesPerUsd = effectiveRates
-                    )
+                    val amtDisp = if (tx.type == TransactionType.BUY && isCashFundedAssetBuy(tx)) {
+                        convertAtTimestamp(
+                            amount = amtNative,
+                            fromCurrency = cur,
+                            toCurrency = displayCurrency.code,
+                            timestampSec = eventSec,
+                            historicalFxRatesPerUsd = historicalFxRatesPerUsd,
+                            fallbackRatesPerUsd = effectiveRates
+                        )
+                    } else {
+                        convertTransactionAmountToDisplay(
+                            tx = tx.copy(nativeCurrency = cur, totalAmountNative = amtNative),
+                            displayCurrencyCode = displayCurrency.code,
+                            historicalFxRatesPerUsd = historicalFxRatesPerUsd,
+                            fallbackRatesPerUsd = effectiveRates
+                        )
+                    }
                     if (tx.quantity > 0.0 && amtDisp > 0.0) {
                         batchUnitDisplayOverride[key] = amtDisp / tx.quantity
                     }
@@ -4099,12 +4163,23 @@ class PortfolioRepository(
 
                     when (tx.type) {
                         TransactionType.BUY -> {
-                            val buyDisplay = convertTransactionAmountToDisplay(
-                                tx = tx.copy(nativeCurrency = cur, totalAmountNative = amtNative),
-                                displayCurrencyCode = displayCurrency.code,
-                                historicalFxRatesPerUsd = historicalFxRatesPerUsd,
-                                fallbackRatesPerUsd = effectiveRates
-                            )
+                            val buyDisplay = if (isCashFundedAssetBuy(tx)) {
+                                convertAtTimestamp(
+                                    amount = amtNative,
+                                    fromCurrency = cur,
+                                    toCurrency = displayCurrency.code,
+                                    timestampSec = eventSec,
+                                    historicalFxRatesPerUsd = historicalFxRatesPerUsd,
+                                    fallbackRatesPerUsd = effectiveRates
+                                )
+                            } else {
+                                convertTransactionAmountToDisplay(
+                                    tx = tx.copy(nativeCurrency = cur, totalAmountNative = amtNative),
+                                    displayCurrencyCode = displayCurrency.code,
+                                    historicalFxRatesPerUsd = historicalFxRatesPerUsd,
+                                    fallbackRatesPerUsd = effectiveRates
+                                )
+                            }
                             qtyByKey[key] = curQty + tx.quantity
                             netFlowDisplay += buyDisplay
                         }
@@ -4733,6 +4808,17 @@ class PortfolioRepository(
                                     pos.openCostBasisDisplay = (pos.openCostBasisDisplay - costSoldDisplay).coerceAtLeast(0.0)
                                 }
                                 settledCashCostByCur[curUpper] = (curSettledCost - settledSoldCost).coerceAtLeast(0.0)
+                                val scaleRemain = (1.0 - fraction).coerceIn(0.0, 1.0)
+                                positions.values.forEach { other ->
+                                    other.openCycleSettledForeignCostByCur[curUpper]?.let { c ->
+                                        if (scaleRemain <= 1e-8) other.openCycleSettledForeignCostByCur.remove(curUpper)
+                                        else other.openCycleSettledForeignCostByCur[curUpper] = c * scaleRemain
+                                    }
+                                    other.openCycleSettledForeignProceedsByCur[curUpper]?.let { p ->
+                                        if (scaleRemain <= 1e-8) other.openCycleSettledForeignProceedsByCur.remove(curUpper)
+                                        else other.openCycleSettledForeignProceedsByCur[curUpper] = p * scaleRemain
+                                    }
+                                }
                                 twrFlowDisplay = -proceedsDisplay
                             } else if (!isForeignCash && !isCashMove && pos.openQty > 1e-8 && removed > 0.0) {
                                 val fraction = (removed / pos.openQty).coerceIn(0.0, 1.0)
@@ -4744,6 +4830,12 @@ class PortfolioRepository(
                                 pos.openQty = 0.0
                                 pos.openCostBasisDisplay = 0.0
                                 settledCashCostByCur[curUpper] = 0.0
+                                if (isForeignCash) {
+                                    positions.values.forEach { other ->
+                                        other.openCycleSettledForeignCostByCur.remove(curUpper)
+                                        other.openCycleSettledForeignProceedsByCur.remove(curUpper)
+                                    }
+                                }
                             }
                         }
                     }
@@ -4752,7 +4844,7 @@ class PortfolioRepository(
                         TransactionType.BUY -> {
                             pos.openQty += tx.quantity
                             if (tx.unitPriceNative > 0.0) {
-                                val lotCostNative = tx.quantity * tx.unitPriceNative
+                                val lotCostNative = if (tx.totalAmountNative > 0.0) tx.totalAmountNative else (tx.quantity * tx.unitPriceNative)
                                 pos.openCostBasisNative += lotCostNative
                                 pos.totalBuysCostNative += lotCostNative
                                 pos.hasTrackedCost = true
@@ -4881,6 +4973,8 @@ class PortfolioRepository(
                                     pos.openCostBasisDisplay = 0.0
                                     pos.cycleBuysDisplay = 0.0
                                     pos.cycleProceedsDisplay = 0.0
+                                    pos.openCycleSettledForeignCostByCur.clear()
+                                    pos.openCycleSettledForeignProceedsByCur.clear()
                                 } else if (proceedsDisplay > 0.0) {
                                     pos.cycleProceedsDisplay += proceedsDisplay
                                 }
@@ -4911,8 +5005,8 @@ class PortfolioRepository(
                                 }
                             }
 
-                            if (tx.depositedToCash && tx.totalAmountNative > 0.0) {
-                                recycledCashQtyByCur[curUpper] = (recycledCashQtyByCur[curUpper] ?: 0.0) + tx.totalAmountNative
+                            if (tx.depositedToCash && proceedsNative > 0.0) {
+                                recycledCashQtyByCur[curUpper] = (recycledCashQtyByCur[curUpper] ?: 0.0) + proceedsNative
                                 val cashCur = resolvedCur.uppercase(Locale.US)
                                 val cashKey = "CASH:$cashCur"
                                 val cashSym = "CASH-$cashCur"
@@ -4926,11 +5020,17 @@ class PortfolioRepository(
                                         nativeCurrency = cashCur
                                     )
                                 }
-                                cashPos.openQty += tx.totalAmountNative
+                                cashPos.openQty += proceedsNative
                                 if (!cashCur.equals(displayCurrency.code, ignoreCase = true)) {
                                     cashPos.openCostBasisDisplay += carriedCashCostDisplay
                                     cashPos.hasTrackedDisplayCost = true
                                     settledCashCostByCur[cashCur] = (settledCashCostByCur[cashCur] ?: 0.0) + carriedCashCostDisplay
+                                    if (pos.openQty > 1e-8) {
+                                        pos.openCycleSettledForeignCostByCur[cashCur] =
+                                            (pos.openCycleSettledForeignCostByCur[cashCur] ?: 0.0) + carriedCashCostDisplay
+                                        pos.openCycleSettledForeignProceedsByCur[cashCur] =
+                                            (pos.openCycleSettledForeignProceedsByCur[cashCur] ?: 0.0) + proceedsDisplay
+                                    }
                                     // Internal transfer into tracked foreign cash -> zero external TWR flow
                                     twrFlowDisplay = 0.0
                                 } else {
@@ -4989,6 +5089,8 @@ class PortfolioRepository(
                 var openCycleBuysDisplay = 0.0
                 var openCycleProceedsDisplay = 0.0
                 var openTrackedMarketValDisplay = 0.0
+                var settledCostDeductTotal = 0.0
+                var settledProceedsDeductTotal = 0.0
                 for (pos in positions.values) {
                     val cur = pos.nativeCurrency
                     val isSameCurrency = cur.equals(displayCurrency.code, ignoreCase = true)
@@ -5059,6 +5161,8 @@ class PortfolioRepository(
                                     openCycleBuysDisplay += pos.cycleBuysDisplay
                                     openCycleProceedsDisplay += pos.cycleProceedsDisplay
                                     openTrackedMarketValDisplay += marketValDisplay
+                                    settledCostDeductTotal += pos.openCycleSettledForeignCostByCur.values.sum()
+                                    settledProceedsDeductTotal += pos.openCycleSettledForeignProceedsByCur.values.sum()
                                 } else {
                                     openCycleBuysDisplay += pos.openCostBasisDisplay
                                     openTrackedMarketValDisplay += marketValDisplay
@@ -5085,6 +5189,10 @@ class PortfolioRepository(
                             totalRealizedFxPnl += pos.realizedFxPnlDisplay
                         }
                     }
+                }
+                if (settledCostDeductTotal > 0.0 || settledProceedsDeductTotal > 0.0) {
+                    openCycleBuysDisplay = (openCycleBuysDisplay - settledCostDeductTotal).coerceAtLeast(0.0)
+                    openCycleProceedsDisplay = (openCycleProceedsDisplay - settledProceedsDeductTotal).coerceAtLeast(0.0)
                 }
                 return EvalSnapshot(
                     valueDisplay = valueDisplay,
@@ -6590,6 +6698,134 @@ class PortfolioRepository(
             var totalCycleBuysDisplay = 0.0
             var totalCurrentPlusProceedsDisplay = 0.0
 
+            // Track foreign cash proceeds carried from still-open asset cycles so they aren't double-counted
+            val openQtyByKey = HashMap<String, Double>()
+            val openCostDispByKey = HashMap<String, Double>()
+            val openCostNativeByKey = HashMap<String, Double>()
+            val openSettledCostByKeyAndCur = HashMap<String, MutableMap<String, Double>>()
+            val openSettledProceedsByKeyAndCur = HashMap<String, MutableMap<String, Double>>()
+            val sortedAllTxs = transactions.sortedWith(compareBy<AssetTransaction> { it.timestampMillis }.thenBy { it.id })
+            val uniqueHoldingIdBySym = valuedHoldings
+                .filter { it.holding.assetClass != AssetClass.CASH && it.holding.id > 0L }
+                .groupBy { it.holding.symbol.trim().uppercase(Locale.US) }
+                .mapNotNull { (sym, list) -> if (list.size == 1) sym to list.first().holding.id else null }
+                .toMap()
+            val heldCurByKey = HashMap<String, String>()
+            valuedHoldings.forEach { item ->
+                if (item.holding.assetClass == AssetClass.CASH) {
+                    heldCurByKey["CASH:${item.holding.nativeCurrency.uppercase(Locale.US)}"] = item.holding.nativeCurrency
+                } else if (item.holding.id > 0L) {
+                    heldCurByKey["H:${item.holding.id}"] = item.holding.nativeCurrency
+                }
+            }
+            for (tx in sortedAllTxs) {
+                if (tx.quantity <= 0.0) continue
+                val curUpper = tx.nativeCurrency.trim().uppercase(Locale.US)
+                val isSameCur = curUpper.equals(displayCurrency.code, ignoreCase = true)
+                val key = if (tx.assetClass == AssetClass.CASH) {
+                    "CASH:$curUpper"
+                } else {
+                    val rid = tx.holdingId ?: uniqueHoldingIdBySym[tx.symbol.trim().uppercase(Locale.US)]
+                    if (rid != null && rid > 0L) "H:$rid" else "A:${tx.symbol.trim().uppercase(Locale.US)}"
+                }
+                val resolvedCur = heldCurByKey[key] ?: tx.nativeCurrency
+                val resolvedCurUpper = resolvedCur.trim().uppercase(Locale.US)
+                val resolvedSameCur = resolvedCurUpper.equals(displayCurrency.code, ignoreCase = true)
+                val amtNative = if (tx.assetClass == AssetClass.CASH) {
+                    tx.quantity
+                } else if (tx.totalAmountNative > 0.0) {
+                    tx.totalAmountNative
+                } else {
+                    tx.quantity * tx.unitPriceNative
+                }
+                val amtDisp = convertTransactionAmountToDisplay(
+                    tx = tx.copy(nativeCurrency = resolvedCur, totalAmountNative = amtNative),
+                    displayCurrencyCode = displayCurrency.code,
+                    historicalFxRatesPerUsd = historicalFxRatesPerUsd,
+                    fallbackRatesPerUsd = effectiveRates
+                )
+                if (tx.assetClass == AssetClass.CASH) {
+                    val curQty = openQtyByKey[key] ?: 0.0
+                    when (tx.type) {
+                        TransactionType.BUY -> {
+                            openQtyByKey[key] = curQty + tx.quantity
+                        }
+                        TransactionType.SELL -> {
+                            if (!isSameCur && curQty > 1e-8) {
+                                val removed = tx.quantity.coerceAtMost(curQty)
+                                val frac = (removed / curQty).coerceIn(0.0, 1.0)
+                                val scaleRemain = (1.0 - frac).coerceIn(0.0, 1.0)
+                                openSettledCostByKeyAndCur.values.forEach { m ->
+                                    m[curUpper]?.let { c -> if (scaleRemain <= 1e-8) m.remove(curUpper) else m[curUpper] = c * scaleRemain }
+                                }
+                                openSettledProceedsByKeyAndCur.values.forEach { m ->
+                                    m[curUpper]?.let { p -> if (scaleRemain <= 1e-8) m.remove(curUpper) else m[curUpper] = p * scaleRemain }
+                                }
+                            }
+                            val rem = (curQty - tx.quantity).coerceAtLeast(0.0)
+                            openQtyByKey[key] = if (rem <= 1e-8) 0.0 else rem
+                            if (rem <= 1e-8 && !isSameCur) {
+                                openSettledCostByKeyAndCur.values.forEach { it.remove(curUpper) }
+                                openSettledProceedsByKeyAndCur.values.forEach { it.remove(curUpper) }
+                            }
+                        }
+                    }
+                } else {
+                    val curQty = openQtyByKey[key] ?: 0.0
+                    val curCost = openCostDispByKey[key] ?: 0.0
+                    val curCostNative = openCostNativeByKey[key] ?: 0.0
+                    when (tx.type) {
+                        TransactionType.BUY -> {
+                            openQtyByKey[key] = curQty + tx.quantity
+                            if (amtDisp > 0.0) openCostDispByKey[key] = curCost + amtDisp
+                            if (amtNative > 0.0) openCostNativeByKey[key] = curCostNative + amtNative
+                        }
+                        TransactionType.SELL -> {
+                            val soldQty = if (curQty > 1e-8) tx.quantity.coerceAtMost(curQty) else tx.quantity
+                            val frac = if (curQty > 1e-8) (soldQty / curQty).coerceIn(0.0, 1.0) else 0.0
+                            val costSold = if (curQty > 1e-8 && curCost > 0.0) curCost * frac else null
+                            val rem = (curQty - soldQty).coerceAtLeast(0.0)
+                            if (rem <= 1e-8) {
+                                openQtyByKey[key] = 0.0
+                                openCostDispByKey[key] = 0.0
+                                openCostNativeByKey[key] = 0.0
+                                openSettledCostByKeyAndCur.remove(key)
+                                openSettledProceedsByKeyAndCur.remove(key)
+                            } else {
+                                openQtyByKey[key] = rem
+                                openCostDispByKey[key] = (curCost * (1.0 - frac)).coerceAtLeast(0.0)
+                                openCostNativeByKey[key] = (curCostNative * (1.0 - frac)).coerceAtLeast(0.0)
+                                if (tx.depositedToCash && !resolvedSameCur && amtNative > 0.0) {
+                                    val sellFx = if (amtNative > 1e-8 && amtDisp > 0.0) amtDisp / amtNative else {
+                                        convertAtTimestamp(1.0, resolvedCur, displayCurrency.code, tx.timestampMillis / 1000L, historicalFxRatesPerUsd, effectiveRates)
+                                    }
+                                    val realizedNative = tx.realizedPnlNative ?: if (curQty > 1e-8 && curCostNative > 0.0) {
+                                        amtNative - (curCostNative * frac)
+                                    } else null
+                                    val assetReal = realizedNative?.let { it * sellFx }
+                                    val carriedCost = if (costSold != null && assetReal != null) {
+                                        (costSold + assetReal).coerceAtLeast(0.0)
+                                    } else {
+                                        amtDisp
+                                    }
+                                    val cashKey = "CASH:$resolvedCurUpper"
+                                    openQtyByKey[cashKey] = (openQtyByKey[cashKey] ?: 0.0) + amtNative
+                                    val costMap = openSettledCostByKeyAndCur.getOrPut(key) { HashMap() }
+                                    costMap[resolvedCurUpper] = (costMap[resolvedCurUpper] ?: 0.0) + carriedCost
+                                    val procMap = openSettledProceedsByKeyAndCur.getOrPut(key) { HashMap() }
+                                    procMap[resolvedCurUpper] = (procMap[resolvedCurUpper] ?: 0.0) + amtDisp
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            val openTrackedCashCurrencies = trackedHoldings
+                .filter { it.holding.assetClass == AssetClass.CASH }
+                .map { it.holding.nativeCurrency.uppercase(Locale.US) }
+                .toSet()
+
             for (item in trackedHoldings) {
                 val openCostFallback = (item.totalValueDisplay - (item.unrealizedGainDisplay ?: 0.0)).coerceAtLeast(0.0)
                 if (item.holding.assetClass == AssetClass.CASH) {
@@ -6642,9 +6878,17 @@ class PortfolioRepository(
                     }
                 }
 
+                val itemKey = if (item.holding.id > 0L) "H:${item.holding.id}" else "A:${item.holding.symbol.trim().uppercase(Locale.US)}"
+                val settledCostDeduct = openSettledCostByKeyAndCur[itemKey]
+                    ?.filterKeys { it in openTrackedCashCurrencies }
+                    ?.values?.sum() ?: 0.0
+                val settledProceedsDeduct = openSettledProceedsByKeyAndCur[itemKey]
+                    ?.filterKeys { it in openTrackedCashCurrencies }
+                    ?.values?.sum() ?: 0.0
+
                 if (cycleBuysDisplay > 0.0) {
-                    totalCycleBuysDisplay += cycleBuysDisplay
-                    totalCurrentPlusProceedsDisplay += item.totalValueDisplay + cycleProceedsDisplay
+                    totalCycleBuysDisplay += cycleBuysDisplay - settledCostDeduct
+                    totalCurrentPlusProceedsDisplay += item.totalValueDisplay + (cycleProceedsDisplay - settledProceedsDeduct)
                 } else if (openCostFallback > 0.0) {
                     totalCycleBuysDisplay += openCostFallback
                     totalCurrentPlusProceedsDisplay += item.totalValueDisplay

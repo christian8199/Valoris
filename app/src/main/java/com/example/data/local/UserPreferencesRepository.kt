@@ -46,6 +46,7 @@ data class UserPreferences(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val useCompactNumbers: Boolean = false,
     val showPnlOnCards: Boolean = true,
+    val includeRealizedPnlInOverview: Boolean = false,
     val returnCalculationMode: ReturnCalculationMode = ReturnCalculationMode.MWR,
     val useMoneyWeightedReturn: Boolean = (returnCalculationMode == ReturnCalculationMode.MWR),
     val showExtendedHoursPrice: Boolean = false,
@@ -84,6 +85,7 @@ class UserPreferencesRepository(context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val USE_COMPACT_NUMBERS = booleanPreferencesKey("use_compact_numbers")
         val SHOW_PNL_ON_CARDS = booleanPreferencesKey("show_pnl_on_cards")
+        val INCLUDE_REALIZED_PNL_IN_OVERVIEW = booleanPreferencesKey("include_realized_pnl_in_overview")
         val USE_MONEY_WEIGHTED_RETURN = booleanPreferencesKey("use_money_weighted_return")
         val RETURN_CALCULATION_MODE = stringPreferencesKey("return_calculation_mode")
         val SHOW_EXTENDED_HOURS_PRICE = booleanPreferencesKey("show_extended_hours_price")
@@ -120,6 +122,7 @@ class UserPreferencesRepository(context: Context) {
             themeMode = ThemeMode.fromName(prefs[Keys.THEME_MODE]),
             useCompactNumbers = prefs[Keys.USE_COMPACT_NUMBERS] ?: false,
             showPnlOnCards = prefs[Keys.SHOW_PNL_ON_CARDS] ?: true,
+            includeRealizedPnlInOverview = prefs[Keys.INCLUDE_REALIZED_PNL_IN_OVERVIEW] ?: false,
             returnCalculationMode = resolvedReturnMode,
             useMoneyWeightedReturn = resolvedReturnMode == ReturnCalculationMode.MWR,
             showExtendedHoursPrice = prefs[Keys.SHOW_EXTENDED_HOURS_PRICE] ?: false,
@@ -184,6 +187,12 @@ class UserPreferencesRepository(context: Context) {
     suspend fun setShowPnlOnCards(show: Boolean) {
         appContext.dataStore.edit { prefs ->
             prefs[Keys.SHOW_PNL_ON_CARDS] = show
+        }
+    }
+
+    suspend fun setIncludeRealizedPnlInOverview(include: Boolean) {
+        appContext.dataStore.edit { prefs ->
+            prefs[Keys.INCLUDE_REALIZED_PNL_IN_OVERVIEW] = include
         }
     }
 
@@ -305,6 +314,7 @@ class UserPreferencesRepository(context: Context) {
         themeMode: ThemeMode,
         useCompactNumbers: Boolean,
         showPnlOnCards: Boolean,
+        includeRealizedPnlInOverview: Boolean = false,
         useMoneyWeightedReturn: Boolean,
         returnCalculationMode: ReturnCalculationMode = if (useMoneyWeightedReturn) ReturnCalculationMode.MWR else ReturnCalculationMode.COST,
         showExtendedHoursPrice: Boolean,
@@ -323,6 +333,7 @@ class UserPreferencesRepository(context: Context) {
             prefs[Keys.THEME_MODE] = themeMode.name
             prefs[Keys.USE_COMPACT_NUMBERS] = useCompactNumbers
             prefs[Keys.SHOW_PNL_ON_CARDS] = showPnlOnCards
+            prefs[Keys.INCLUDE_REALIZED_PNL_IN_OVERVIEW] = includeRealizedPnlInOverview
             prefs[Keys.RETURN_CALCULATION_MODE] = returnCalculationMode.name
             prefs[Keys.USE_MONEY_WEIGHTED_RETURN] = (returnCalculationMode == ReturnCalculationMode.MWR)
             prefs[Keys.SHOW_EXTENDED_HOURS_PRICE] = showExtendedHoursPrice
