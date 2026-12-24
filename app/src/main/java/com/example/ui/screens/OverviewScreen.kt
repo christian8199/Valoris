@@ -69,6 +69,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
@@ -375,6 +376,7 @@ fun OverviewScreen(
                             resolveOverviewHeroPnl(dashboard, movement)
                         }
                         var isHeroPnlExpanded by rememberSaveable { mutableStateOf(false) }
+                        var selectedHeroPnlTab by rememberSaveable { mutableStateOf(HeroPnlBreakdownTab.SOURCE) }
 
                         FlowRow(
                             modifier = Modifier.fillMaxWidth(),
@@ -543,6 +545,12 @@ fun OverviewScreen(
                             exit = shrinkVertically(tween(180)) + fadeOut(tween(140))
                         ) {
                             heroPnl?.let { pnl ->
+                                val showBreakdownToggle = pnl.hasSourceBreakdown && pnl.hasStatusBreakdown
+                                val effectiveTab = when {
+                                    showBreakdownToggle -> selectedHeroPnlTab
+                                    pnl.hasSourceBreakdown -> HeroPnlBreakdownTab.SOURCE
+                                    else -> HeroPnlBreakdownTab.STATUS
+                                }
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
                                     color = wealthColors.heroBadgeSurface,
@@ -556,45 +564,85 @@ fun OverviewScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        if (pnl.hasStatusBreakdown && pnl.realizedGainDisplay != null) {
-                                            Text(
-                                                text = "BY STATUS",
-                                                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
-                                                color = wealthColors.onHeroCardMuted
-                                            )
-                                            HeroPnlBreakdownRow(
-                                                label = "Unrealized",
-                                                amount = pnl.unrealizedGainDisplay,
-                                                percent = null,
-                                                currencyCode = dashboard.displayCurrency.code,
-                                                isHidden = dashboard.isBalanceHidden,
-                                                testTag = "hero_unrealized_pnl_badge"
-                                            )
-                                            HeroPnlBreakdownRow(
-                                                label = "Realized",
-                                                amount = pnl.realizedGainDisplay,
-                                                percent = null,
-                                                currencyCode = dashboard.displayCurrency.code,
-                                                isHidden = dashboard.isBalanceHidden,
-                                                testTag = "hero_realized_pnl_badge"
-                                            )
+                                        if (showBreakdownToggle) {
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = wealthColors.onHeroCard.copy(alpha = 0.07f),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .testTag("hero_pnl_breakdown_toggle")
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(3.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    HeroPnlBreakdownTab.entries.forEach { tab ->
+                                                        val isSelected = effectiveTab == tab
+                                                        Surface(
+                                                            onClick = { selectedHeroPnlTab = tab },
+                                                            shape = RoundedCornerShape(8.dp),
+                                                            color = if (isSelected) {
+                                                                wealthColors.onHeroCard.copy(alpha = 0.16f)
+                                                            } else {
+                                                                Color.Transparent
+                                                            },
+                                                            modifier = Modifier
+                                                                .weight(1f)
+                                                                .minimumInteractiveComponentSize()
+                                                                .testTag(
+                                                                    if (tab == HeroPnlBreakdownTab.SOURCE) {
+                                                                        "hero_pnl_tab_source"
+                                                                    } else {
+                                                                        "hero_pnl_tab_status"
+                                                                    }
+                                                                )
+                                                                .semantics {
+                                                                    role = Role.Tab
+                                                                    stateDescription = if (isSelected) "Selected" else "Not selected"
+                                                                }
+                                                        ) {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth()
+                                                                    .padding(vertical = 8.dp, horizontal = 10.dp),
+                                                                contentAlignment = Alignment.Center
+                                                            ) {
+                                                                Text(
+                                                                    text = tab.label,
+                                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                                        letterSpacing = 0.4.sp
+                                                                    ),
+                                                                    color = if (isSelected) {
+                                                                        wealthColors.onHeroCard
+                                                                    } else {
+                                                                        wealthColors.onHeroCardMuted
+                                                                    },
+                                                                    maxLines = 1,
+                                                                    softWrap = false
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
 
-                                        if (pnl.hasStatusBreakdown && pnl.hasSourceBreakdown) {
-                                            HorizontalDivider(
-                                                color = wealthColors.onHeroCard.copy(alpha = 0.10f),
-                                                modifier = Modifier.padding(vertical = 2.dp)
-                                            )
-                                        }
-
-                                        if (pnl.hasSourceBreakdown && pnl.assetGainDisplay != null && pnl.fxGainDisplay != null) {
-                                            Text(
-                                                text = "BY SOURCE",
-                                                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
-                                                color = wealthColors.onHeroCardMuted
-                                            )
+                                        if (effectiveTab == HeroPnlBreakdownTab.SOURCE &&
+                                            pnl.hasSourceBreakdown &&
+                                            pnl.assetGainDisplay != null &&
+                                            pnl.fxGainDisplay != null
+                                        ) {
+                                            if (!showBreakdownToggle) {
+                                                Text(
+                                                    text = "BY SOURCE",
+                                                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
+                                                    color = wealthColors.onHeroCardMuted
+                                                )
+                                            }
                                             HeroPnlBreakdownRow(
                                                 label = "Asset Price",
                                                 amount = pnl.assetGainDisplay,
@@ -610,6 +658,30 @@ fun OverviewScreen(
                                                 currencyCode = dashboard.displayCurrency.code,
                                                 isHidden = dashboard.isBalanceHidden,
                                                 testTag = "hero_fx_pnl_badge"
+                                            )
+                                        } else if (pnl.hasStatusBreakdown && pnl.realizedGainDisplay != null) {
+                                            if (!showBreakdownToggle) {
+                                                Text(
+                                                    text = "BY STATUS",
+                                                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
+                                                    color = wealthColors.onHeroCardMuted
+                                                )
+                                            }
+                                            HeroPnlBreakdownRow(
+                                                label = "Unrealized",
+                                                amount = pnl.unrealizedGainDisplay,
+                                                percent = null,
+                                                currencyCode = dashboard.displayCurrency.code,
+                                                isHidden = dashboard.isBalanceHidden,
+                                                testTag = "hero_unrealized_pnl_badge"
+                                            )
+                                            HeroPnlBreakdownRow(
+                                                label = "Realized",
+                                                amount = pnl.realizedGainDisplay,
+                                                percent = null,
+                                                currencyCode = dashboard.displayCurrency.code,
+                                                isHidden = dashboard.isBalanceHidden,
+                                                testTag = "hero_realized_pnl_badge"
                                             )
                                         }
                                     }
@@ -1354,6 +1426,11 @@ private fun CustomAllocationLegendColumn(
             }
         }
     }
+}
+
+private enum class HeroPnlBreakdownTab(val label: String) {
+    SOURCE("By Source"),
+    STATUS("By Status")
 }
 
 @Composable
