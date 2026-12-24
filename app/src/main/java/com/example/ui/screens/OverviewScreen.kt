@@ -1,11 +1,17 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -32,6 +38,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CurrencyExchange
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
@@ -43,6 +50,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +63,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,9 +75,14 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.repository.PortfolioRepository
 import com.example.domain.model.AllocationChartMode
@@ -336,6 +350,32 @@ fun OverviewScreen(
 
                         Spacer(modifier = Modifier.height(14.dp))
 
+                        val activeReturnMode = dashboard.effectiveReturnCalculationMode
+                        val heroPnl = remember(
+                            dashboard.includeRealizedPnlInOverview,
+                            activeReturnMode,
+                            movement.isLoading,
+                            movement.coversSinceInception,
+                            movement.latestReturnPercent,
+                            movement.pnlTimeline,
+                            dashboard.totalUnrealizedGainDisplay,
+                            dashboard.totalUnrealizedGainPercent,
+                            dashboard.totalUnrealizedAssetGainDisplay,
+                            dashboard.totalUnrealizedFxGainDisplay,
+                            dashboard.totalUnrealizedAssetGainPercent,
+                            dashboard.totalUnrealizedFxGainPercent,
+                            dashboard.totalOpenCostBasisDisplay,
+                            dashboard.totalRealizedGainDisplay,
+                            dashboard.totalRealizedAssetGainDisplay,
+                            dashboard.totalRealizedFxGainDisplay,
+                            dashboard.totalRealizedCostBasisDisplay,
+                            dashboard.settledForeignCashCostDisplay,
+                            dashboard.hasForeignRealized
+                        ) {
+                            resolveOverviewHeroPnl(dashboard, movement)
+                        }
+                        var isHeroPnlExpanded by rememberSaveable { mutableStateOf(false) }
+
                         FlowRow(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -378,29 +418,11 @@ fun OverviewScreen(
                                 }
                             }
 
-                            val activeReturnMode = dashboard.effectiveReturnCalculationMode
-                            val heroPnl = remember(
-                                dashboard.includeRealizedPnlInOverview,
-                                activeReturnMode,
-                                movement.isLoading,
-                                movement.coversSinceInception,
-                                movement.latestReturnPercent,
-                                movement.pnlTimeline,
-                                dashboard.totalUnrealizedGainDisplay,
-                                dashboard.totalUnrealizedGainPercent,
-                                dashboard.totalUnrealizedAssetGainDisplay,
-                                dashboard.totalUnrealizedFxGainDisplay,
-                                dashboard.totalUnrealizedAssetGainPercent,
-                                dashboard.totalUnrealizedFxGainPercent,
-                                dashboard.totalOpenCostBasisDisplay,
-                                dashboard.totalRealizedGainDisplay,
-                                dashboard.totalRealizedAssetGainDisplay,
-                                dashboard.totalRealizedFxGainDisplay,
-                                dashboard.totalRealizedCostBasisDisplay,
-                                dashboard.settledForeignCashCostDisplay,
-                                dashboard.hasForeignRealized
-                            ) {
-                                resolveOverviewHeroPnl(dashboard, movement)
+                            if (dashboard.showExtendedHoursPrice) {
+                                ExtendedHoursBadge(
+                                    textOverride = "Extended Hours",
+                                    modifier = Modifier.align(Alignment.CenterVertically)
+                                )
                             }
 
                             heroPnl?.let { pnl ->
@@ -420,99 +442,75 @@ fun OverviewScreen(
                                     else ->
                                         "P&L · ${activeReturnMode.label}"
                                 }
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = wealthColors.heroBadgeSurface,
-                                    modifier = Modifier.testTag("hero_total_pnl_badge")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Text(
-                                            text = labelText,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = wealthColors.onHeroCardMuted,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                        Text(
-                                            text = "${
-                                                CurrencyFormatter.formatCompact(
-                                                    amount = pnl.totalGainDisplay,
-                                                    currencyCode = dashboard.displayCurrency.code,
-                                                    isHidden = dashboard.isBalanceHidden,
-                                                    showSign = true
-                                                )
-                                            } (${
-                                                CurrencyFormatter.formatPercent(
-                                                    pnl.headlineGainPercent ?: 0.0
-                                                )
-                                            })",
-                                            style = NumericTextStyles.badge,
-                                            color = pnlColor,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    }
-                                }
+                                val chevronRotation by animateFloatAsState(
+                                    targetValue = if (isHeroPnlExpanded && pnl.hasAnyBreakdown) 180f else 0f,
+                                    animationSpec = tween(durationMillis = 200),
+                                    label = "hero_pnl_chevron"
+                                )
+                                val pillValueText = "${
+                                    CurrencyFormatter.formatAmount(
+                                        amount = pnl.totalGainDisplay,
+                                        currencyCode = dashboard.displayCurrency.code,
+                                        isHidden = dashboard.isBalanceHidden,
+                                        showSign = true
+                                    )
+                                } (${
+                                    CurrencyFormatter.formatPercent(
+                                        pnl.headlineGainPercent ?: 0.0
+                                    )
+                                })"
 
-                                if (pnl.includesRealized) {
-                                    val realColor = if (dashboard.totalRealizedGainDisplay >= 0.0) {
-                                        wealthColors.heroBadgeGain
-                                    } else {
-                                        wealthColors.heroBadgeLoss
-                                    }
+                                if (pnl.hasAnyBreakdown) {
                                     Surface(
+                                        onClick = { isHeroPnlExpanded = !isHeroPnlExpanded },
                                         shape = RoundedCornerShape(10.dp),
                                         color = wealthColors.heroBadgeSurface,
-                                        modifier = Modifier.testTag("hero_realized_pnl_badge")
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("hero_total_pnl_badge")
+                                            .semantics {
+                                                role = Role.Button
+                                                stateDescription = if (isHeroPnlExpanded) "Expanded" else "Collapsed"
+                                            }
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
                                             Text(
-                                                text = "Incl. Realized",
+                                                text = labelText,
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = wealthColors.onHeroCardMuted,
                                                 maxLines = 1,
                                                 softWrap = false
                                             )
                                             Text(
-                                                text = CurrencyFormatter.formatCompact(
-                                                    amount = dashboard.totalRealizedGainDisplay,
-                                                    currencyCode = dashboard.displayCurrency.code,
-                                                    isHidden = dashboard.isBalanceHidden,
-                                                    showSign = true
-                                                ),
+                                                text = pillValueText,
                                                 style = NumericTextStyles.badge,
-                                                color = realColor,
+                                                color = pnlColor,
                                                 maxLines = 1,
                                                 softWrap = false
+                                            )
+                                            Icon(
+                                                imageVector = Icons.Filled.KeyboardArrowDown,
+                                                contentDescription = if (isHeroPnlExpanded) {
+                                                    "Collapse P&L breakdown"
+                                                } else {
+                                                    "Expand P&L breakdown"
+                                                },
+                                                tint = wealthColors.onHeroCardMuted,
+                                                modifier = Modifier
+                                                    .size(16.dp)
+                                                    .graphicsLayer { rotationZ = chevronRotation }
                                             )
                                         }
                                     }
-                                }
-
-                                if (pnl.assetGainDisplay != null && pnl.fxGainDisplay != null) {
-                                    val assetGain = pnl.assetGainDisplay
-                                    val fxGain = pnl.fxGainDisplay
-                                    val assetColor = if (assetGain >= 0.0) wealthColors.heroBadgeGain else wealthColors.heroBadgeLoss
-                                    val fxColor = if (fxGain >= 0.0) wealthColors.heroBadgeGain else wealthColors.heroBadgeLoss
-                                    val assetPctSuffix = pnl.assetGainPercent?.let {
-                                        " (${CurrencyFormatter.formatPercent(it)})"
-                                    } ?: ""
-                                    val fxPctSuffix = pnl.fxGainPercent?.let {
-                                        " (${CurrencyFormatter.formatPercent(it)})"
-                                    } ?: ""
-
+                                } else {
                                     Surface(
                                         shape = RoundedCornerShape(10.dp),
                                         color = wealthColors.heroBadgeSurface,
-                                        modifier = Modifier.testTag("hero_asset_pnl_badge")
+                                        modifier = Modifier.testTag("hero_total_pnl_badge")
                                     ) {
                                         Row(
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -520,57 +518,16 @@ fun OverviewScreen(
                                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
                                             Text(
-                                                text = "Asset P&L",
+                                                text = labelText,
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = wealthColors.onHeroCardMuted,
                                                 maxLines = 1,
                                                 softWrap = false
                                             )
                                             Text(
-                                                text = "${
-                                                    CurrencyFormatter.formatCompact(
-                                                        amount = assetGain,
-                                                        currencyCode = dashboard.displayCurrency.code,
-                                                        isHidden = dashboard.isBalanceHidden,
-                                                        showSign = true
-                                                    )
-                                                }$assetPctSuffix",
+                                                text = pillValueText,
                                                 style = NumericTextStyles.badge,
-                                                color = assetColor,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                        }
-                                    }
-
-                                    Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = wealthColors.heroBadgeSurface,
-                                        modifier = Modifier.testTag("hero_fx_pnl_badge")
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Text(
-                                                text = "FX P&L",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = wealthColors.onHeroCardMuted,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                            Text(
-                                                text = "${
-                                                    CurrencyFormatter.formatCompact(
-                                                        amount = fxGain,
-                                                        currencyCode = dashboard.displayCurrency.code,
-                                                        isHidden = dashboard.isBalanceHidden,
-                                                        showSign = true
-                                                    )
-                                                }$fxPctSuffix",
-                                                style = NumericTextStyles.badge,
-                                                color = fxColor,
+                                                color = pnlColor,
                                                 maxLines = 1,
                                                 softWrap = false
                                             )
@@ -578,12 +535,85 @@ fun OverviewScreen(
                                     }
                                 }
                             }
+                        }
 
-                            if (dashboard.showExtendedHoursPrice) {
-                                ExtendedHoursBadge(
-                                    textOverride = "Extended Hours",
-                                    modifier = Modifier.align(Alignment.CenterVertically)
-                                )
+                        AnimatedVisibility(
+                            visible = isHeroPnlExpanded && (heroPnl?.hasAnyBreakdown == true),
+                            enter = expandVertically(tween(200)) + fadeIn(tween(180)),
+                            exit = shrinkVertically(tween(180)) + fadeOut(tween(140))
+                        ) {
+                            heroPnl?.let { pnl ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = wealthColors.heroBadgeSurface,
+                                    border = BorderStroke(1.dp, wealthColors.onHeroCard.copy(alpha = 0.08f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 10.dp)
+                                        .testTag("hero_pnl_breakdown_panel")
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (pnl.hasStatusBreakdown && pnl.realizedGainDisplay != null) {
+                                            Text(
+                                                text = "BY STATUS",
+                                                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
+                                                color = wealthColors.onHeroCardMuted
+                                            )
+                                            HeroPnlBreakdownRow(
+                                                label = "Unrealized",
+                                                amount = pnl.unrealizedGainDisplay,
+                                                percent = null,
+                                                currencyCode = dashboard.displayCurrency.code,
+                                                isHidden = dashboard.isBalanceHidden,
+                                                testTag = "hero_unrealized_pnl_badge"
+                                            )
+                                            HeroPnlBreakdownRow(
+                                                label = "Realized",
+                                                amount = pnl.realizedGainDisplay,
+                                                percent = null,
+                                                currencyCode = dashboard.displayCurrency.code,
+                                                isHidden = dashboard.isBalanceHidden,
+                                                testTag = "hero_realized_pnl_badge"
+                                            )
+                                        }
+
+                                        if (pnl.hasStatusBreakdown && pnl.hasSourceBreakdown) {
+                                            HorizontalDivider(
+                                                color = wealthColors.onHeroCard.copy(alpha = 0.10f),
+                                                modifier = Modifier.padding(vertical = 2.dp)
+                                            )
+                                        }
+
+                                        if (pnl.hasSourceBreakdown && pnl.assetGainDisplay != null && pnl.fxGainDisplay != null) {
+                                            Text(
+                                                text = "BY SOURCE",
+                                                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
+                                                color = wealthColors.onHeroCardMuted
+                                            )
+                                            HeroPnlBreakdownRow(
+                                                label = "Asset Price",
+                                                amount = pnl.assetGainDisplay,
+                                                percent = pnl.assetGainPercent,
+                                                currencyCode = dashboard.displayCurrency.code,
+                                                isHidden = dashboard.isBalanceHidden,
+                                                testTag = "hero_asset_pnl_badge"
+                                            )
+                                            HeroPnlBreakdownRow(
+                                                label = "FX",
+                                                amount = pnl.fxGainDisplay,
+                                                percent = pnl.fxGainPercent,
+                                                currencyCode = dashboard.displayCurrency.code,
+                                                isHidden = dashboard.isBalanceHidden,
+                                                testTag = "hero_fx_pnl_badge"
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1326,16 +1356,71 @@ private fun CustomAllocationLegendColumn(
     }
 }
 
+@Composable
+private fun HeroPnlBreakdownRow(
+    label: String,
+    amount: Double,
+    percent: Double?,
+    currencyCode: String,
+    isHidden: Boolean,
+    testTag: String
+) {
+    val wealthColors = LocalWealthColors.current
+    val valueColor = if (amount >= 0.0) wealthColors.heroBadgeGain else wealthColors.heroBadgeLoss
+    val pctSuffix = percent?.let { " (${CurrencyFormatter.formatPercent(it)})" } ?: ""
+    val valueText = "${
+        CurrencyFormatter.formatAmount(
+            amount = amount,
+            currencyCode = currencyCode,
+            isHidden = isHidden,
+            showSign = true
+        )
+    }$pctSuffix"
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = wealthColors.onHeroCardMuted,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            text = valueText,
+            style = NumericTextStyles.badge,
+            color = valueColor,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
 internal data class OverviewHeroPnlSnapshot(
     val totalGainDisplay: Double,
     val headlineGainPercent: Double?,
+    val unrealizedGainDisplay: Double,
+    val realizedGainDisplay: Double?,
     val assetGainDisplay: Double?,
     val fxGainDisplay: Double?,
     val assetGainPercent: Double?,
     val fxGainPercent: Double?,
     val isWindowScopedTwr: Boolean,
     val includesRealized: Boolean
-)
+) {
+    val hasStatusBreakdown: Boolean
+        get() = includesRealized && realizedGainDisplay != null
+    val hasSourceBreakdown: Boolean
+        get() = assetGainDisplay != null && fxGainDisplay != null
+    val hasAnyBreakdown: Boolean
+        get() = hasStatusBreakdown || hasSourceBreakdown
+}
 
 internal fun resolveOverviewHeroPnl(
     dashboard: PortfolioDashboardData,
@@ -1377,6 +1462,8 @@ internal fun resolveOverviewHeroPnl(
         return OverviewHeroPnlSnapshot(
             totalGainDisplay = totalGain,
             headlineGainPercent = headlineGainPct,
+            unrealizedGainDisplay = totalGain,
+            realizedGainDisplay = null,
             assetGainDisplay = assetGain,
             fxGainDisplay = fxGain,
             assetGainPercent = assetPct,
@@ -1427,15 +1514,18 @@ internal fun resolveOverviewHeroPnl(
         null to null
     }
 
+    val includesRealized = kotlin.math.abs(dashboard.totalRealizedGainDisplay) > 0.005
     return OverviewHeroPnlSnapshot(
         totalGainDisplay = combinedTotal,
         headlineGainPercent = headlineGainPct,
+        unrealizedGainDisplay = unrealTotal,
+        realizedGainDisplay = if (includesRealized) dashboard.totalRealizedGainDisplay else null,
         assetGainDisplay = assetGain,
         fxGainDisplay = fxGain,
         assetGainPercent = assetPct,
         fxGainPercent = fxPct,
         isWindowScopedTwr = isWindowScopedTwr,
-        includesRealized = kotlin.math.abs(dashboard.totalRealizedGainDisplay) > 0.005
+        includesRealized = includesRealized
     )
 }
 

@@ -4756,6 +4756,11 @@ class PortfolioMathTest {
         val unrealOnly = com.example.ui.screens.resolveOverviewHeroPnl(baseDashboard, movementEmpty)!!
         assertEquals(false, unrealOnly.includesRealized)
         assertEquals(1_500_000.0, unrealOnly.totalGainDisplay, 0.01)
+        assertEquals(1_500_000.0, unrealOnly.unrealizedGainDisplay, 0.01)
+        assertNull(unrealOnly.realizedGainDisplay)
+        assertEquals(false, unrealOnly.hasStatusBreakdown)
+        assertEquals(true, unrealOnly.hasSourceBreakdown)
+        assertEquals(true, unrealOnly.hasAnyBreakdown)
         assertEquals(10.0, unrealOnly.headlineGainPercent!!, 0.01)
         assertEquals(1_200_000.0, unrealOnly.assetGainDisplay!!, 0.01)
         assertEquals(300_000.0, unrealOnly.fxGainDisplay!!, 0.01)
@@ -4767,11 +4772,33 @@ class PortfolioMathTest {
         )!!
         assertEquals(true, combined.includesRealized)
         assertEquals(2_000_000.0, combined.totalGainDisplay, 0.01)
+        assertEquals(1_500_000.0, combined.unrealizedGainDisplay, 0.01)
+        assertEquals(500_000.0, combined.realizedGainDisplay!!, 0.01)
+        assertEquals(true, combined.hasStatusBreakdown)
+        assertEquals(true, combined.hasSourceBreakdown)
+        assertEquals(true, combined.hasAnyBreakdown)
         assertEquals(10.0, combined.headlineGainPercent!!, 0.01)
         assertEquals(1_600_000.0, combined.assetGainDisplay!!, 0.01)
         assertEquals(400_000.0, combined.fxGainDisplay!!, 0.01)
         assertEquals(8.0, combined.assetGainPercent!!, 0.01)
         assertEquals(2.0, combined.fxGainPercent!!, 0.01)
+
+        // Display-currency-only & unrealized-only: no breakdown rows, non-expandable pill
+        val domesticUnrealOnly = com.example.ui.screens.resolveOverviewHeroPnl(
+            baseDashboard.copy(
+                includeRealizedPnlInOverview = false,
+                totalUnrealizedAssetGainDisplay = null,
+                totalUnrealizedFxGainDisplay = null,
+                totalUnrealizedAssetGainPercent = null,
+                totalUnrealizedFxGainPercent = null,
+                totalRealizedGainDisplay = 0.0,
+                hasForeignRealized = false
+            ),
+            movementEmpty
+        )!!
+        assertEquals(false, domesticUnrealOnly.hasStatusBreakdown)
+        assertEquals(false, domesticUnrealOnly.hasSourceBreakdown)
+        assertEquals(false, domesticUnrealOnly.hasAnyBreakdown)
 
         // Full exit (no open unrealized position, only realized P&L)
         val fullExitDashboard = baseDashboard.copy(
@@ -4798,6 +4825,11 @@ class PortfolioMathTest {
         )!!
         assertEquals(true, fullExitCombined.includesRealized)
         assertEquals(2_000_000.0, fullExitCombined.totalGainDisplay, 0.01)
+        assertEquals(0.0, fullExitCombined.unrealizedGainDisplay, 0.01)
+        assertEquals(2_000_000.0, fullExitCombined.realizedGainDisplay!!, 0.01)
+        assertEquals(true, fullExitCombined.hasStatusBreakdown)
+        assertEquals(true, fullExitCombined.hasSourceBreakdown)
+        assertEquals(true, fullExitCombined.hasAnyBreakdown)
         assertEquals(20.0, fullExitCombined.headlineGainPercent!!, 0.01)
         assertEquals(15.0, fullExitCombined.assetGainPercent!!, 0.01)
         assertEquals(5.0, fullExitCombined.fxGainPercent!!, 0.01)
