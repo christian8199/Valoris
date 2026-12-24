@@ -1124,6 +1124,7 @@ class PortfolioRepository(
         useMoneyWeightedReturn: Boolean = true,
         returnCalculationMode: ReturnCalculationMode = if (useMoneyWeightedReturn) ReturnCalculationMode.MWR else ReturnCalculationMode.COST,
         ignoreFxChangesInGraph: Boolean = false,
+        includeRealizedPnl: Boolean = false,
         forceRefresh: Boolean = false
     ): PortfolioMovementData = withContext(Dispatchers.IO) {
         val effectiveReturnMode = if (returnCalculationMode == ReturnCalculationMode.MWR && !useMoneyWeightedReturn) {
@@ -1142,6 +1143,7 @@ class PortfolioRepository(
                 returnCalculationMode = effectiveReturnMode,
                 useMoneyWeightedReturn = effectiveReturnMode == ReturnCalculationMode.MWR,
                 ignoreFxChangesInGraph = ignoreFxChangesInGraph,
+                includeRealizedPnl = includeRealizedPnl,
                 hasAnyBuyDates = false,
                 isLoading = false
             )
@@ -1408,7 +1410,8 @@ class PortfolioRepository(
             ignoreFxChangesInGraph = ignoreFxChangesInGraph,
             freezeIntradayFx = (windowSpec.axisTimeframe == ChartTimeframe.ONE_DAY),
             manualOverrideByHoldingId = manualOverrideByHoldingId,
-            effectiveCurrencyByHoldingId = effectiveCurrencyByHoldingId
+            effectiveCurrencyByHoldingId = effectiveCurrencyByHoldingId,
+            includeRealizedPnl = includeRealizedPnl
         )
 
         val portfolioExtendedOverlay = buildPortfolioExtendedHoursOverlay(
@@ -1444,6 +1447,7 @@ class PortfolioRepository(
             returnCalculationMode = effectiveReturnMode,
             useMoneyWeightedReturn = effectiveReturnMode == ReturnCalculationMode.MWR,
             ignoreFxChangesInGraph = ignoreFxChangesInGraph,
+            includeRealizedPnl = includeRealizedPnl,
             hasAnyBuyDates = hasAnyBuyDates,
             inceptionMillis = inceptionMillis,
             isClampedToInception = windowSpec.isClampedToInception,
@@ -4595,7 +4599,8 @@ class PortfolioRepository(
             ignoreFxChangesInGraph: Boolean = false,
             freezeIntradayFx: Boolean = false,
             manualOverrideByHoldingId: Map<Long, Double> = emptyMap(),
-            effectiveCurrencyByHoldingId: Map<Long, String> = emptyMap()
+            effectiveCurrencyByHoldingId: Map<Long, String> = emptyMap(),
+            includeRealizedPnl: Boolean = false
         ): DualTimelineResult {
             val effectiveReturnMode = if (returnCalculationMode == ReturnCalculationMode.MWR && !useMoneyWeightedReturn) {
                 ReturnCalculationMode.COST
@@ -5340,20 +5345,29 @@ class PortfolioRepository(
                 val bucketTotalReturn = unrealizedDisplayAtBucket + realizedDisplayAtBucket
                 val bucketTotalAssetPnl = snap.assetPnlDisplay + snap.realizedAssetPnlDisplay
                 val bucketTotalFxPnl = snap.fxPnlDisplay + snap.realizedFxPnlDisplay
+                val bucketOpenCostDenom = currentCapitalDenom()
                 val settledForeignCashCost = settledCashCostByCur.values.sum()
-                val bucketCostDenom = (currentCapitalDenom() + totalRealizedCostBasisDisplay - settledForeignCashCost).coerceAtLeast(0.0)
+                val bucketCostDenom = (bucketOpenCostDenom + totalRealizedCostBasisDisplay - settledForeignCashCost).coerceAtLeast(0.0)
                 val bucketReturnPct = when (effectiveReturnMode) {
                     ReturnCalculationMode.TWR -> (twrFactor - 1.0) * 100.0
                     ReturnCalculationMode.MWR -> {
-                        if (snap.openCycleBuysDisplay > 0.0) {
+                        if (includeRealizedPnl) {
+                            if (bucketCostDenom > 0.0) {
+                                (bucketTotalReturn / bucketCostDenom) * 100.0
+                            } else 0.0
+                        } else if (snap.openCycleBuysDisplay > 0.0) {
                             ((snap.openTrackedMarketValDisplay + snap.openCycleProceedsDisplay - snap.openCycleBuysDisplay) / snap.openCycleBuysDisplay) * 100.0
                         } else if (bucketCostDenom > 0.0) {
                             (bucketTotalReturn / bucketCostDenom) * 100.0
                         } else 0.0
                     }
                     ReturnCalculationMode.COST -> {
-                        if (bucketCostDenom > 0.0) {
-                            (bucketTotalReturn / bucketCostDenom) * 100.0
+                        if (includeRealizedPnl) {
+                            if (bucketCostDenom > 0.0) {
+                                (bucketTotalReturn / bucketCostDenom) * 100.0
+                            } else 0.0
+                        } else if (bucketOpenCostDenom > 0.0) {
+                            (unrealizedDisplayAtBucket / bucketOpenCostDenom) * 100.0
                         } else 0.0
                     }
                 }
@@ -5425,23 +5439,34 @@ class PortfolioRepository(
             val latestRealized = lastPnl?.realizedDisplay ?: 0.0
             val latestAssetPnl = lastPnl?.assetPnlDisplay ?: 0.0
             val latestFxPnl = lastPnl?.fxPnlDisplay ?: 0.0
+            val openCostDenom = currentCapitalDenom()
             val settledForeignCashCost = settledCashCostByCur.values.sum()
-            val totalCostDenom = (currentCapitalDenom() + totalRealizedCostBasisDisplay - settledForeignCashCost).coerceAtLeast(0.0)
+            val totalCostDenom = (openCostDenom + totalRealizedCostBasisDisplay - settledForeignCashCost).coerceAtLeast(0.0)
             val returnPct = when (effectiveReturnMode) {
                 ReturnCalculationMode.TWR -> (twrFactor - 1.0) * 100.0
                 ReturnCalculationMode.MWR -> {
-                    val buys = lastEvalSnapshot?.openCycleBuysDisplay ?: 0.0
-                    val proceeds = lastEvalSnapshot?.openCycleProceedsDisplay ?: 0.0
-                    val marketVal = lastEvalSnapshot?.openTrackedMarketValDisplay ?: 0.0
-                    if (buys > 0.0) {
-                        ((marketVal + proceeds - buys) / buys) * 100.0
-                    } else if (totalCostDenom > 0.0) {
-                        (latestTotalReturn / totalCostDenom) * 100.0
-                    } else 0.0
+                    if (includeRealizedPnl) {
+                        if (totalCostDenom > 0.0) {
+                            (latestTotalReturn / totalCostDenom) * 100.0
+                        } else 0.0
+                    } else {
+                        val buys = lastEvalSnapshot?.openCycleBuysDisplay ?: 0.0
+                        val proceeds = lastEvalSnapshot?.openCycleProceedsDisplay ?: 0.0
+                        val marketVal = lastEvalSnapshot?.openTrackedMarketValDisplay ?: 0.0
+                        if (buys > 0.0) {
+                            ((marketVal + proceeds - buys) / buys) * 100.0
+                        } else if (totalCostDenom > 0.0) {
+                            (latestTotalReturn / totalCostDenom) * 100.0
+                        } else 0.0
+                    }
                 }
                 ReturnCalculationMode.COST -> {
-                    if (totalCostDenom > 0.0) {
-                        (latestTotalReturn / totalCostDenom) * 100.0
+                    if (includeRealizedPnl) {
+                        if (totalCostDenom > 0.0) {
+                            (latestTotalReturn / totalCostDenom) * 100.0
+                        } else 0.0
+                    } else if (openCostDenom > 0.0) {
+                        (latestUnrealized / openCostDenom) * 100.0
                     } else 0.0
                 }
             }

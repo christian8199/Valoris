@@ -261,6 +261,7 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
         val includeExtendedHours: Boolean,
         val returnCalculationMode: ReturnCalculationMode,
         val ignoreFxChangesInGraph: Boolean,
+        val includeRealizedPnl: Boolean,
         val defaultTimeframe: ChartTimeframe,
         val usdToDisplayRate: Double,
         val historicalFxSignature: Map<String, Pair<Int, Long>>
@@ -299,6 +300,7 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
                     includeExtendedHours = dash.showExtendedHoursPrice,
                     returnCalculationMode = dash.effectiveReturnCalculationMode,
                     ignoreFxChangesInGraph = dash.ignoreFxChangesInGraph,
+                    includeRealizedPnl = dash.includeRealizedPnlInOverview,
                     defaultTimeframe = dash.defaultChartTimeframe,
                     usdToDisplayRate = dash.usdToDisplayRate,
                     historicalFxSignature = histFx.mapValues { (_, pts) ->
@@ -324,7 +326,8 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
                             displayCurrency = key.currency,
                             includeExtendedHours = key.includeExtendedHours,
                             returnCalculationMode = key.returnCalculationMode,
-                            ignoreFxChangesInGraph = key.ignoreFxChangesInGraph
+                            ignoreFxChangesInGraph = key.ignoreFxChangesInGraph,
+                            includeRealizedPnl = key.includeRealizedPnl
                         )
                     } else {
                         _movementState.value = PortfolioMovementData(
@@ -334,6 +337,7 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
                             returnCalculationMode = key.returnCalculationMode,
                             useMoneyWeightedReturn = key.returnCalculationMode == ReturnCalculationMode.MWR,
                             ignoreFxChangesInGraph = key.ignoreFxChangesInGraph,
+                            includeRealizedPnl = key.includeRealizedPnl,
                             hasAnyBuyDates = false,
                             isLoading = false
                         )
@@ -353,7 +357,8 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
             displayCurrency = dash?.displayCurrency ?: SupportedCurrency.IDR,
             includeExtendedHours = dash?.showExtendedHoursPrice ?: false,
             returnCalculationMode = dash?.effectiveReturnCalculationMode ?: ReturnCalculationMode.MWR,
-            ignoreFxChangesInGraph = dash?.ignoreFxChangesInGraph ?: false
+            ignoreFxChangesInGraph = dash?.ignoreFxChangesInGraph ?: false,
+            includeRealizedPnl = dash?.includeRealizedPnlInOverview ?: false
         )
     }
 
@@ -371,7 +376,8 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
             displayCurrency = dash?.displayCurrency ?: SupportedCurrency.IDR,
             includeExtendedHours = dash?.showExtendedHoursPrice ?: false,
             returnCalculationMode = dash?.effectiveReturnCalculationMode ?: ReturnCalculationMode.MWR,
-            ignoreFxChangesInGraph = dash?.ignoreFxChangesInGraph ?: false
+            ignoreFxChangesInGraph = dash?.ignoreFxChangesInGraph ?: false,
+            includeRealizedPnl = dash?.includeRealizedPnlInOverview ?: false
         )
     }
 
@@ -386,6 +392,7 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
             includeExtendedHours = dash?.showExtendedHoursPrice ?: false,
             returnCalculationMode = dash?.effectiveReturnCalculationMode ?: ReturnCalculationMode.MWR,
             ignoreFxChangesInGraph = dash?.ignoreFxChangesInGraph ?: false,
+            includeRealizedPnl = dash?.includeRealizedPnlInOverview ?: false,
             forceRefresh = true
         )
     }
@@ -398,6 +405,7 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
         includeExtendedHours: Boolean,
         returnCalculationMode: ReturnCalculationMode,
         ignoreFxChangesInGraph: Boolean,
+        includeRealizedPnl: Boolean,
         forceRefresh: Boolean = false
     ) {
         movementJob?.cancel()
@@ -409,6 +417,7 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
                 returnCalculationMode = returnCalculationMode,
                 useMoneyWeightedReturn = returnCalculationMode == ReturnCalculationMode.MWR,
                 ignoreFxChangesInGraph = ignoreFxChangesInGraph,
+                includeRealizedPnl = includeRealizedPnl,
                 isLoading = true,
                 errorMessage = null
             )
@@ -421,6 +430,7 @@ class PortfolioViewModel(application: Application) : AndroidViewModel(applicatio
                 useMoneyWeightedReturn = returnCalculationMode == ReturnCalculationMode.MWR,
                 returnCalculationMode = returnCalculationMode,
                 ignoreFxChangesInGraph = ignoreFxChangesInGraph,
+                includeRealizedPnl = includeRealizedPnl,
                 forceRefresh = forceRefresh
             )
             _movementState.value = data

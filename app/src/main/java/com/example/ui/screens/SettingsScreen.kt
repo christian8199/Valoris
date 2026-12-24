@@ -451,8 +451,8 @@ fun SettingsScreen(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                     SettingsToggleRow(
-                        title = "Include Realized P&L in Overview",
-                        subtitle = "Combine closed gains & losses with open positions on the Overview hero card",
+                        title = "Include Realized P&L",
+                        subtitle = "Combine closed gains & losses with open positions in Overview and Movement",
                         checked = dashboard.includeRealizedPnlInOverview,
                         onCheckedChange = onToggleIncludeRealizedPnlInOverview,
                         testTag = "switch_include_realized_pnl_overview"

@@ -412,6 +412,7 @@ data class PortfolioMovementData(
     val returnCalculationMode: ReturnCalculationMode = ReturnCalculationMode.MWR,
     val useMoneyWeightedReturn: Boolean = (returnCalculationMode == ReturnCalculationMode.MWR),
     val ignoreFxChangesInGraph: Boolean = false,
+    val includeRealizedPnl: Boolean = false,
     val hasAnyBuyDates: Boolean = false,
     val inceptionMillis: Long? = null,
     val isClampedToInception: Boolean = false,

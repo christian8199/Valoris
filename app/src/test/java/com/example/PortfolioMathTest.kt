@@ -413,7 +413,8 @@ class PortfolioMathTest {
             fxRates = sampleRates,
             displayCurrency = com.example.domain.model.SupportedCurrency.USD,
             respectBuyDates = true,
-            useMoneyWeightedReturn = false
+            useMoneyWeightedReturn = false,
+            includeRealizedPnl = true
         )
 
         // Asset Values: b0=0, b1=10*110=1100, b2=20*130=2600, b3=10*140+1500cash=2900, b4=1500cash
@@ -3444,7 +3445,8 @@ class PortfolioMathTest {
                 displayCurrency = com.example.domain.model.SupportedCurrency.IDR,
                 respectBuyDates = true,
                 useMoneyWeightedReturn = useMwr,
-                historicalFxRatesPerUsd = historicalFx
+                historicalFxRatesPerUsd = historicalFx,
+                includeRealizedPnl = !useMwr
             )
             assertEquals(dash.totalUnrealizedGainDisplay, movement.latestUnrealizedPnlDisplay, 0.01)
             assertEquals(8_000_000.0, movement.latestRealizedPnlDisplay, 0.01)
@@ -4527,7 +4529,8 @@ class PortfolioMathTest {
             displayCurrency = com.example.domain.model.SupportedCurrency.IDR,
             respectBuyDates = true,
             returnCalculationMode = com.example.domain.model.ReturnCalculationMode.COST,
-            historicalFxRatesPerUsd = historicalFx
+            historicalFxRatesPerUsd = historicalFx,
+            includeRealizedPnl = true
         )
         // b0: 0
         assertEquals(0.0, movement.pnlTimeline[0].totalReturnDisplay, 0.01)
@@ -5234,6 +5237,145 @@ class PortfolioMathTest {
             currencyCode = "USD"
         )
         assertTrue(insufficientErr != null && insufficientErr.contains("Insufficient USD cash balance"))
+    }
+
+    @Test
+    fun movement_mwr_respects_include_realized_pnl_setting() {
+        val daySec = 86_400L
+        val b0 = 20_000L * daySec
+        val b1 = b0 + daySec
+        val b2 = b0 + 2 * daySec
+        val nowMs = b2 * 1000L
+
+        // Holding 1 (open): buy 10 @ $100 ($1,000), now $113 -> unrealized +$130 (+13.0%)
+        // Holding 2 (closed): buy 10 @ $100 ($1,000), sell 10 @ $78 -> realized -$220
+        // Combined since inception: -$90 on $2,000 total cost = -4.5%
+        val openHolding = com.example.data.local.HoldingEntity(
+            id = 1L,
+            symbol = "OPEN",
+            name = "Open Co",
+            assetClass = com.example.domain.model.AssetClass.STOCK.name,
+            quantity = 10.0,
+            unitType = UnitType.SHARES.name,
+            averageCostPerUnit = 100.0,
+            nativeCurrency = "USD",
+            manualPriceOverride = null,
+            accountLabel = "Broker",
+            buyDateMillis = b0 * 1000L,
+            updatedAt = nowMs
+        )
+        val txs = listOf(
+            com.example.data.local.TransactionEntity(
+                id = 1L, holdingId = 1L, symbol = "OPEN", assetName = "Open Co",
+                assetClass = com.example.domain.model.AssetClass.STOCK.name,
+                type = com.example.domain.model.TransactionType.BUY.name,
+                quantity = 10.0, unitType = UnitType.SHARES.name,
+                unitPriceNative = 100.0, totalAmountNative = 1_000.0, nativeCurrency = "USD",
+                timestampMillis = b0 * 1000L
+            ),
+            com.example.data.local.TransactionEntity(
+                id = 2L, holdingId = 2L, symbol = "CLOSED", assetName = "Closed Co",
+                assetClass = com.example.domain.model.AssetClass.STOCK.name,
+                type = com.example.domain.model.TransactionType.BUY.name,
+                quantity = 10.0, unitType = UnitType.SHARES.name,
+                unitPriceNative = 100.0, totalAmountNative = 1_000.0, nativeCurrency = "USD",
+                timestampMillis = b0 * 1000L
+            ),
+            com.example.data.local.TransactionEntity(
+                id = 3L, holdingId = 2L, symbol = "CLOSED", assetName = "Closed Co",
+                assetClass = com.example.domain.model.AssetClass.STOCK.name,
+                type = com.example.domain.model.TransactionType.SELL.name,
+                quantity = 10.0, unitType = UnitType.SHARES.name,
+                unitPriceNative = 78.0, totalAmountNative = 780.0, nativeCurrency = "USD",
+                realizedPnlNative = -220.0, timestampMillis = b1 * 1000L
+            )
+        ).map { it.toDomain() }
+
+        val history = mapOf(
+            "OPEN" to listOf(
+                com.example.domain.model.HistoricalPoint(b0, 100.0),
+                com.example.domain.model.HistoricalPoint(b1, 105.0),
+                com.example.domain.model.HistoricalPoint(b2, 113.0)
+            ),
+            "CLOSED" to listOf(
+                com.example.domain.model.HistoricalPoint(b0, 100.0),
+                com.example.domain.model.HistoricalPoint(b1, 78.0),
+                com.example.domain.model.HistoricalPoint(b2, 78.0)
+            )
+        )
+
+        val openOnly = PortfolioRepository.computeDualMovementTimelines(
+            buckets = listOf(b0, b1, b2),
+            bucketSeconds = daySec,
+            nowMillis = nowMs,
+            transactions = txs,
+            currentHoldings = listOf(openHolding.toDomain()),
+            historicalPricesBySymbol = history,
+            cachedQuotePriceBySymbol = mapOf("OPEN" to 113.0, "CLOSED" to 78.0),
+            effectiveCurrencyBySymbol = mapOf("OPEN" to "USD", "CLOSED" to "USD"),
+            fxRates = mapOf("USD" to 1.0),
+            displayCurrency = com.example.domain.model.SupportedCurrency.USD,
+            respectBuyDates = true,
+            returnCalculationMode = com.example.domain.model.ReturnCalculationMode.MWR,
+            includeRealizedPnl = false
+        )
+        assertEquals(13.0, openOnly.latestReturnPercent, 0.01)
+
+        val openSnap = com.example.ui.screens.computePnlDisplaySnapshot(
+            pnlTimeline = openOnly.pnlTimeline,
+            totalTimeline = openOnly.totalTimeline,
+            totalScrubIndex = null,
+            totalRange = null,
+            latestTotalReturnDisplay = openOnly.latestTotalReturnDisplay,
+            latestUnrealizedPnlDisplay = openOnly.latestUnrealizedPnlDisplay,
+            latestRealizedPnlDisplay = openOnly.latestRealizedPnlDisplay,
+            latestAssetPnlDisplay = openOnly.latestAssetPnlDisplay,
+            latestFxPnlDisplay = openOnly.latestFxPnlDisplay,
+            latestReturnPercent = openOnly.latestReturnPercent,
+            coversSinceInception = true,
+            returnCalculationMode = com.example.domain.model.ReturnCalculationMode.MWR,
+            includeRealizedPnl = false
+        )
+        assertEquals(130.0, openSnap.pnlDisplay, 0.01)
+        assertEquals(0.0, openSnap.realizedDisplay, 0.01)
+        assertEquals(13.0, openSnap.returnPercent, 0.01)
+
+        val withRealized = PortfolioRepository.computeDualMovementTimelines(
+            buckets = listOf(b0, b1, b2),
+            bucketSeconds = daySec,
+            nowMillis = nowMs,
+            transactions = txs,
+            currentHoldings = listOf(openHolding.toDomain()),
+            historicalPricesBySymbol = history,
+            cachedQuotePriceBySymbol = mapOf("OPEN" to 113.0, "CLOSED" to 78.0),
+            effectiveCurrencyBySymbol = mapOf("OPEN" to "USD", "CLOSED" to "USD"),
+            fxRates = mapOf("USD" to 1.0),
+            displayCurrency = com.example.domain.model.SupportedCurrency.USD,
+            respectBuyDates = true,
+            returnCalculationMode = com.example.domain.model.ReturnCalculationMode.MWR,
+            includeRealizedPnl = true
+        )
+        assertEquals(-90.0, withRealized.latestTotalReturnDisplay, 0.01)
+        assertEquals(-4.5, withRealized.latestReturnPercent, 0.01)
+
+        val realizedSnap = com.example.ui.screens.computePnlDisplaySnapshot(
+            pnlTimeline = withRealized.pnlTimeline,
+            totalTimeline = withRealized.totalTimeline,
+            totalScrubIndex = null,
+            totalRange = null,
+            latestTotalReturnDisplay = withRealized.latestTotalReturnDisplay,
+            latestUnrealizedPnlDisplay = withRealized.latestUnrealizedPnlDisplay,
+            latestRealizedPnlDisplay = withRealized.latestRealizedPnlDisplay,
+            latestAssetPnlDisplay = withRealized.latestAssetPnlDisplay,
+            latestFxPnlDisplay = withRealized.latestFxPnlDisplay,
+            latestReturnPercent = withRealized.latestReturnPercent,
+            coversSinceInception = true,
+            returnCalculationMode = com.example.domain.model.ReturnCalculationMode.MWR,
+            includeRealizedPnl = true
+        )
+        assertEquals(-90.0, realizedSnap.pnlDisplay, 0.01)
+        assertEquals(-220.0, realizedSnap.realizedDisplay, 0.01)
+        assertEquals(-4.5, realizedSnap.returnPercent, 0.01)
     }
 }
 

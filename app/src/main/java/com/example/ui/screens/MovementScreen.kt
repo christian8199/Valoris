@@ -308,8 +308,14 @@ fun MovementScreen(
         // Card 1: Total Asset Value / Total Profit & Loss Dual Graph
         item(key = "movement_total_card", contentType = "total_chart_card") {
             val isPnlMode = movement.graphMode == MovementGraphMode.PROFIT_LOSS
-            val pnlChartPoints = remember(movement.pnlTimeline) {
-                movement.pnlTimeline.map { HistoricalPoint(it.timestampSec, it.totalReturnDisplay) }
+            val includeRealizedInMovement = dashboard.includeRealizedPnlInOverview
+            val pnlChartPoints = remember(movement.pnlTimeline, includeRealizedInMovement) {
+                movement.pnlTimeline.map {
+                    HistoricalPoint(
+                        timestampSec = it.timestampSec,
+                        value = if (includeRealizedInMovement) it.totalReturnDisplay else it.unrealizedDisplay
+                    )
+                }
             }
             val activeTimeline = if (isPnlMode) pnlChartPoints else movement.totalTimeline
 
@@ -525,7 +531,8 @@ fun MovementScreen(
                             latestFxPnlDisplay = movement.latestFxPnlDisplay,
                             latestReturnPercent = movement.latestReturnPercent,
                             coversSinceInception = movement.coversSinceInception,
-                            returnCalculationMode = movement.effectiveReturnCalculationMode
+                            returnCalculationMode = movement.effectiveReturnCalculationMode,
+                            includeRealizedPnl = includeRealizedInMovement
                         )
                         val isRanging = pnlSnapshot.isRanging
                         val isScrubbing = pnlSnapshot.isScrubbing
@@ -546,10 +553,14 @@ fun MovementScreen(
                         } || dashboard.totalUnrealizedFxGainDisplay != null
                         val hasFxAttribution = (!isPureAsset && hasForeignHoldings) ||
                             kotlin.math.abs(fxPnlVal) > 0.005 ||
-                            kotlin.math.abs(movement.latestFxPnlDisplay) > 0.005 ||
+                            (includeRealizedInMovement && kotlin.math.abs(movement.latestFxPnlDisplay) > 0.005) ||
                             movement.pnlTimeline.any {
-                                kotlin.math.abs(it.fxPnlDisplay) > 0.005 ||
-                                    kotlin.math.abs(it.realizedFxPnlDisplay) > 0.005
+                                if (includeRealizedInMovement) {
+                                    kotlin.math.abs(it.fxPnlDisplay) > 0.005 ||
+                                        kotlin.math.abs(it.realizedFxPnlDisplay) > 0.005
+                                } else {
+                                    kotlin.math.abs(it.fxPnlDisplay - it.realizedFxPnlDisplay) > 0.005
+                                }
                             }
                         val isPositive = pnlVal >= 0.0
                         val lineColor = if (isPositive) wealthColors.gain else wealthColors.loss
@@ -564,7 +575,11 @@ fun MovementScreen(
                                     text = when {
                                         isRanging -> "RANGE PROFIT & LOSS CHANGE (${movement.timeframe.label})"
                                         isScrubbing -> "PROFIT & LOSS AT POINT"
-                                        pnlSnapshot.isSinceInception -> "TOTAL PROFIT & LOSS (SINCE INCEPTION)"
+                                        pnlSnapshot.isSinceInception -> if (includeRealizedInMovement) {
+                                            "TOTAL PROFIT & LOSS (SINCE INCEPTION)"
+                                        } else {
+                                            "UNREALIZED PROFIT & LOSS (SINCE INCEPTION)"
+                                        }
                                         else -> "RANGE PROFIT & LOSS CHANGE (${movement.timeframe.label})"
                                     },
                                     style = MaterialTheme.typography.labelMedium,
@@ -649,9 +664,12 @@ fun MovementScreen(
 
                             Spacer(modifier = Modifier.width(10.dp))
 
+                            val isBadgePositive = pnlSnapshot.returnPercent >= 0.0
+                            val badgeColor = if (isBadgePositive) wealthColors.gain else wealthColors.loss
+                            val badgeContainer = if (isBadgePositive) wealthColors.gainContainer else wealthColors.lossContainer
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
-                                color = if (isPositive) wealthColors.gainContainer else wealthColors.lossContainer
+                                color = badgeContainer
                             ) {
                                 Column(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -660,7 +678,7 @@ fun MovementScreen(
                                     Text(
                                         text = CurrencyFormatter.formatPercent(pnlSnapshot.returnPercent),
                                         style = NumericTextStyles.badge,
-                                        color = lineColor,
+                                        color = badgeColor,
                                         maxLines = 1,
                                         softWrap = false
                                     )
@@ -672,7 +690,7 @@ fun MovementScreen(
                                             else -> "${movement.effectiveReturnCalculationMode.label} Return"
                                         },
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = lineColor,
+                                        color = badgeColor,
                                         maxLines = 1,
                                         softWrap = false
                                     )
@@ -1103,7 +1121,8 @@ internal fun computePnlDisplaySnapshot(
     latestFxPnlDisplay: Double,
     latestReturnPercent: Double,
     coversSinceInception: Boolean = false,
-    returnCalculationMode: ReturnCalculationMode = ReturnCalculationMode.MWR
+    returnCalculationMode: ReturnCalculationMode = ReturnCalculationMode.MWR,
+    includeRealizedPnl: Boolean = true
 ): PnlDisplaySnapshot {
     val rangeStartIdx = totalRange?.let { minOf(it.first, it.last) }
     val rangeEndIdx = totalRange?.let { maxOf(it.first, it.last) }
@@ -1111,10 +1130,24 @@ internal fun computePnlDisplaySnapshot(
     val rangeEndPnl = rangeEndIdx?.let { pnlTimeline.getOrNull(it) }
     if (rangeStartPnl != null && rangeEndPnl != null && rangeStartIdx != null && rangeEndIdx != null) {
         val unrealizedDelta = rangeEndPnl.unrealizedDisplay - rangeStartPnl.unrealizedDisplay
-        val realizedDelta = rangeEndPnl.realizedDisplay - rangeStartPnl.realizedDisplay
-        val pnl = rangeEndPnl.totalReturnDisplay - rangeStartPnl.totalReturnDisplay
-        val assetDelta = rangeEndPnl.assetPnlDisplay - rangeStartPnl.assetPnlDisplay
-        val fxDelta = rangeEndPnl.fxPnlDisplay - rangeStartPnl.fxPnlDisplay
+        val realizedDelta = if (includeRealizedPnl) rangeEndPnl.realizedDisplay - rangeStartPnl.realizedDisplay else 0.0
+        val pnl = if (includeRealizedPnl) {
+            rangeEndPnl.totalReturnDisplay - rangeStartPnl.totalReturnDisplay
+        } else {
+            unrealizedDelta
+        }
+        val assetDelta = if (includeRealizedPnl) {
+            rangeEndPnl.assetPnlDisplay - rangeStartPnl.assetPnlDisplay
+        } else {
+            (rangeEndPnl.assetPnlDisplay - rangeEndPnl.realizedAssetPnlDisplay) -
+                (rangeStartPnl.assetPnlDisplay - rangeStartPnl.realizedAssetPnlDisplay)
+        }
+        val fxDelta = if (includeRealizedPnl) {
+            rangeEndPnl.fxPnlDisplay - rangeStartPnl.fxPnlDisplay
+        } else {
+            (rangeEndPnl.fxPnlDisplay - rangeEndPnl.realizedFxPnlDisplay) -
+                (rangeStartPnl.fxPnlDisplay - rangeStartPnl.realizedFxPnlDisplay)
+        }
         val pct = if (returnCalculationMode == ReturnCalculationMode.TWR) {
             if (rangeStartPnl.periodTwrIndexAtPoint > 1e-8) {
                 ((rangeEndPnl.periodTwrIndexAtPoint / rangeStartPnl.periodTwrIndexAtPoint) - 1.0) * 100.0
@@ -1141,20 +1174,21 @@ internal fun computePnlDisplaySnapshot(
 
     val scrubPnl = totalScrubIndex?.let { pnlTimeline.getOrNull(it) }
     if (scrubPnl != null && totalScrubIndex != null) {
+        val scrubDisplayedPnl = if (includeRealizedPnl) scrubPnl.totalReturnDisplay else scrubPnl.unrealizedDisplay
         val pct = if (returnCalculationMode == ReturnCalculationMode.TWR) {
             scrubPnl.returnPercentAtPoint ?: ((scrubPnl.twrFactorAtPoint - 1.0) * 100.0)
         } else {
             scrubPnl.returnPercentAtPoint ?: run {
                 val baseVal = totalTimeline.getOrNull(totalScrubIndex)?.value ?: 0.0
-                if (baseVal > 0.0) (scrubPnl.totalReturnDisplay / baseVal) * 100.0 else latestReturnPercent
+                if (baseVal > 0.0) (scrubDisplayedPnl / baseVal) * 100.0 else latestReturnPercent
             }
         }
         return PnlDisplaySnapshot(
-            pnlDisplay = scrubPnl.totalReturnDisplay,
+            pnlDisplay = scrubDisplayedPnl,
             unrealizedDisplay = scrubPnl.unrealizedDisplay,
-            realizedDisplay = scrubPnl.realizedDisplay,
-            assetPnlDisplay = scrubPnl.assetPnlDisplay,
-            fxPnlDisplay = scrubPnl.fxPnlDisplay,
+            realizedDisplay = if (includeRealizedPnl) scrubPnl.realizedDisplay else 0.0,
+            assetPnlDisplay = if (includeRealizedPnl) scrubPnl.assetPnlDisplay else (scrubPnl.assetPnlDisplay - scrubPnl.realizedAssetPnlDisplay),
+            fxPnlDisplay = if (includeRealizedPnl) scrubPnl.fxPnlDisplay else (scrubPnl.fxPnlDisplay - scrubPnl.realizedFxPnlDisplay),
             returnPercent = pct,
             isRanging = false,
             isScrubbing = true,
@@ -1164,12 +1198,23 @@ internal fun computePnlDisplaySnapshot(
     }
 
     if (coversSinceInception) {
+        val lastPnl = pnlTimeline.lastOrNull()
+        val assetDisplay = if (includeRealizedPnl) {
+            latestAssetPnlDisplay
+        } else {
+            lastPnl?.let { it.assetPnlDisplay - it.realizedAssetPnlDisplay } ?: latestAssetPnlDisplay
+        }
+        val fxDisplay = if (includeRealizedPnl) {
+            latestFxPnlDisplay
+        } else {
+            lastPnl?.let { it.fxPnlDisplay - it.realizedFxPnlDisplay } ?: latestFxPnlDisplay
+        }
         return PnlDisplaySnapshot(
-            pnlDisplay = latestTotalReturnDisplay,
+            pnlDisplay = if (includeRealizedPnl) latestTotalReturnDisplay else latestUnrealizedPnlDisplay,
             unrealizedDisplay = latestUnrealizedPnlDisplay,
-            realizedDisplay = latestRealizedPnlDisplay,
-            assetPnlDisplay = latestAssetPnlDisplay,
-            fxPnlDisplay = latestFxPnlDisplay,
+            realizedDisplay = if (includeRealizedPnl) latestRealizedPnlDisplay else 0.0,
+            assetPnlDisplay = assetDisplay,
+            fxPnlDisplay = fxDisplay,
             returnPercent = latestReturnPercent,
             isRanging = false,
             isScrubbing = false,
@@ -1182,10 +1227,24 @@ internal fun computePnlDisplaySnapshot(
     val lastPnl = pnlTimeline.lastOrNull()
     return if (firstPnl != null && lastPnl != null) {
         val unrealizedDelta = lastPnl.unrealizedDisplay - firstPnl.unrealizedDisplay
-        val realizedDelta = lastPnl.realizedDisplay - firstPnl.realizedDisplay
-        val pnl = lastPnl.totalReturnDisplay - firstPnl.totalReturnDisplay
-        val assetDelta = lastPnl.assetPnlDisplay - firstPnl.assetPnlDisplay
-        val fxDelta = lastPnl.fxPnlDisplay - firstPnl.fxPnlDisplay
+        val realizedDelta = if (includeRealizedPnl) lastPnl.realizedDisplay - firstPnl.realizedDisplay else 0.0
+        val pnl = if (includeRealizedPnl) {
+            lastPnl.totalReturnDisplay - firstPnl.totalReturnDisplay
+        } else {
+            unrealizedDelta
+        }
+        val assetDelta = if (includeRealizedPnl) {
+            lastPnl.assetPnlDisplay - firstPnl.assetPnlDisplay
+        } else {
+            (lastPnl.assetPnlDisplay - lastPnl.realizedAssetPnlDisplay) -
+                (firstPnl.assetPnlDisplay - firstPnl.realizedAssetPnlDisplay)
+        }
+        val fxDelta = if (includeRealizedPnl) {
+            lastPnl.fxPnlDisplay - firstPnl.fxPnlDisplay
+        } else {
+            (lastPnl.fxPnlDisplay - lastPnl.realizedFxPnlDisplay) -
+                (firstPnl.fxPnlDisplay - firstPnl.realizedFxPnlDisplay)
+        }
         val periodPct = if (returnCalculationMode == ReturnCalculationMode.TWR) {
             if (firstPnl.periodTwrIndexAtPoint > 1e-8) {
                 ((lastPnl.periodTwrIndexAtPoint / firstPnl.periodTwrIndexAtPoint) - 1.0) * 100.0
@@ -1210,9 +1269,9 @@ internal fun computePnlDisplaySnapshot(
         )
     } else {
         PnlDisplaySnapshot(
-            pnlDisplay = latestTotalReturnDisplay,
+            pnlDisplay = if (includeRealizedPnl) latestTotalReturnDisplay else latestUnrealizedPnlDisplay,
             unrealizedDisplay = latestUnrealizedPnlDisplay,
-            realizedDisplay = latestRealizedPnlDisplay,
+            realizedDisplay = if (includeRealizedPnl) latestRealizedPnlDisplay else 0.0,
             assetPnlDisplay = latestAssetPnlDisplay,
             fxPnlDisplay = latestFxPnlDisplay,
             returnPercent = latestReturnPercent,
